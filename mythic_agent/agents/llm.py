@@ -6441,6 +6441,1202 @@ def parse_truthfulchangelog_args(args: Any):
     raise ValueError(TRUTHFULCHANGELOG_USAGE)
 
 
+#: The /releaseshaping slash grammar (M-269, agent layer).
+RELEASESHAPING_USAGE = (
+    "Usage: /releaseshaping | /releaseshaping releases | "
+    "/releaseshaping release <release> | /releaseshaping record "
+    "<release> | /releaseshaping standing "
+    "<release> | /releaseshaping report | "
+    "/releaseshaping report <book> | "
+    "/releaseshaping index | /releaseshaping verdict")
+
+
+def _rs_entry_dict(entry: Any) -> dict[str, Any]:
+    """One audit release registry entry, as plain data (M-269)."""
+    return {"id": entry.id, "doctrine": entry.doctrine,
+            "subject": entry.subject,
+            "standing": entry.standing, "reason": entry.reason}
+
+
+
+def _rs_record_dict(record: Any) -> dict[str, Any]:
+    """One truth-proof release record, as plain data (M-269)."""
+    return {"release": record.release,
+            "work": record.work,
+            "date": record.date,
+            "disposition": record.disposition,
+            "owner": record.owner,
+            "proof_kind": record.proof_kind,
+            "stages": list(record.stages),
+            "claims": list(record.claims)}
+
+
+
+def _rs_standing_dict(standing: Any) -> dict[str, Any]:
+    """One derived run standing, as plain data (M-269)."""
+    return {"held": standing.held, "stage": standing.stage,
+            "grade": standing.grade,
+            "gaps": list(standing.gaps)}
+
+
+def _rs_report_dict(report: Any) -> dict[str, Any]:
+    """One release report, as plain data (M-269)."""
+    return {"book": report.book,
+            "entry": report.entry, "report": report.report,
+            "date": report.date,
+            "ready_count": report.ready_count,
+            "shaping_count": report.shaping_count,
+            "not_ready_count": report.not_ready_count,
+            "total_releases": report.total_releases,
+            "claims": list(report.claims),
+            "state": report.state, "certified": report.certified,
+            "inflated": report.inflated}
+
+
+
+def _rs_report_text(report: Any) -> str:
+    """One release report told in plain words (M-269)."""
+    return (f"{report.book} <- {report.entry}: "
+            f"report - {report.report} (state: "
+            f"{report.state}; a report is never "
+            "inflated here)")
+
+
+
+def _rs_coerce_record(record: Any):
+    """A release record from a record or a plain telling (M-269)."""
+    from ..core.release_shaping import ReleaseShapingRecord
+    if isinstance(record, ReleaseShapingRecord):
+        return record
+    if isinstance(record, dict):
+        return ReleaseShapingRecord(
+            release=record["release"],
+            work=record["work"],
+            date=record["date"],
+            disposition=record["disposition"],
+            owner=record["owner"],
+            proof_kind=record["proof_kind"],
+            stages=tuple(record.get("stages", ())),
+            claims=tuple(record.get("claims", ())))
+    return ReleaseShapingRecord(
+        release=record.release, work=record.work,
+        date=record.date,
+        disposition=record.disposition,
+        owner=record.owner,
+        proof_kind=record.proof_kind,
+        stages=tuple(record.stages),
+        claims=tuple(record.claims))
+
+
+class ReleaseShapingRegistry:
+    """Session registry for the Release shaping (M-269).
+
+    The registry lives in the agent layer alone - it is
+    session state, not a stored setting - and wraps the
+    pure layer (``mythic_agent.core.release_shaping``):
+    it holds the shipped release registry (one entry per
+    release of the road, held as data) beside the
+    release records held one by one for the session,
+    one record per release, and the privacy
+    reports held for the session, one report per book. A
+    record is validated whole by the pure layer before it
+    is held - a record naming an unknown release,
+    stage or evidence kind refuses by name here too, and a
+    refusal holds nothing new. A second record for a
+    release already held refuses likewise.
+    Reports are held only through the pure layer's report
+    road - state ready by default, may be marked shared by
+    a human, a certification claimed only when every
+    combination stands answered, and never inflated:
+    the report tells the findings exactly as they
+    stand. Holding runs no test, times no start and
+    probes no network: the registry holds tellings as
+    data, alone.
+    """
+
+    def __init__(self) -> None:
+        from ..core.release_shaping import default_registry
+        self._release_registry = default_registry()
+        self._records: dict[tuple, Any] = {}
+        self._reports: dict[str, Any] = {}
+
+    def releases(self):
+        """The shipped release registry held by the session."""
+        return self._release_registry
+
+    def register_record(self, record: Any):
+        """Hold one release record, validated whole.
+
+        A second record for a release already
+        held refuses, and a refusal holds nothing new.
+        """
+        held = _rs_coerce_record(record)
+        held.validate(self._release_registry)
+        key = held.release
+        if key in self._records:
+            raise ValueError(
+                "a care record for release "
+                f"{held.release!r} already stands held "
+                "for the session")
+        self._records[key] = held
+        return held
+
+    def get_record(self, release: Any):
+        """The held record for one release."""
+        from ..core.validation import ValidationError
+        try:
+            return self._records[(release)]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no care record "
+                f"for release {release!r}") from None
+
+    def register_records(self, records: Any):
+        """Hold a set of release records, validated whole.
+
+        Every record is validated, and guideed against
+        the records already held and within the set,
+        before anything is held, so a refusal holds
+        nothing new.
+        """
+        validated = []
+        seen: set = set()
+        for record in records:
+            held = _rs_coerce_record(record)
+            held.validate(self._release_registry)
+            key = held.release
+            if key in self._records or key in seen:
+                raise ValueError(
+                    "a care record for release "
+                    f"{held.release!r} already stands "
+                    "held for the session")
+            seen.add(key)
+            validated.append(held)
+        for held in validated:
+            self._records[held.release] = held
+        return validated
+
+    def list_records(self) -> list:
+        """The release records held one by one, in hold order."""
+        return list(self._records.values())
+
+    def list_items(self) -> list:
+        """Everything held: the records and the reports."""
+        return (list(self._records.values())
+                + list(self._reports.values()))
+
+    def standings(self) -> list:
+        """The held records' standings, derived at call time."""
+        from ..core.release_shaping import derive_standing
+        return [derive_standing(record, self._release_registry)
+                for record in self._records.values()]
+
+    def hold_report(self, book: Any, entry: Any,
+                      report: Any, date: Any,
+                      ready_count: Any, shaping_count: Any,
+                      not_ready_count: Any,
+                      total_releases: Any,
+                      claims: Any = (),
+                      state: Any = "ready",
+                      certified: Any = False):
+        """Prepare one release report, held for the session.
+
+        The report is shaped by the pure layer alone -
+        a state word outside ready/shared refuses by name
+        there, a certification short of every release answered
+        refuses there, and a report is never inflated. A
+        second report for a book already held refuses
+        likewise.
+        """
+        from ..core.release_shaping import prepare_report
+        report = prepare_report(book, entry, report,
+                                 date, ready_count,
+                                 shaping_count,
+                                 not_ready_count,
+                                 total_releases,
+                                 claims=tuple(claims),
+                                 state=state, certified=certified)
+        if report.book in self._reports:
+            raise ValueError(
+                "an release report for book "
+                f"{report.book!r} already stands held "
+                "for the session")
+        self._reports[report.book] = report
+        return report
+
+    def get_report(self, book: Any):
+        """The held release report for one book."""
+        from ..core.validation import ValidationError
+        try:
+            return self._reports[book]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no release report for "
+                f"book {book!r}") from None
+
+    def list_reports(self) -> list:
+        """The release reports held, in hold order."""
+        return list(self._reports.values())
+
+    def book(self):
+        """The held pieces composed as a Release shaping book.
+
+        The book is plain data: the shipped release
+        registry's entries beside the release records
+        and release reports held for the session, under the
+        pure layer's schema word.
+        """
+        from ..core.release_shaping import RELEASE_SHAPING_SCHEMA
+        return {
+            "schema": RELEASE_SHAPING_SCHEMA,
+            "releases": [_rs_entry_dict(entry)
+                        for entry in self._release_registry.entries()],
+            "records": [_rs_record_dict(record)
+                        for record in self._records.values()],
+            "reports": [_rs_report_dict(verdict)
+                       for verdict in self._reports.values()],
+        }
+
+
+def parse_releaseshaping_args(args: Any):
+    """Parse /releaseshaping arguments (M-269).
+
+    Returns ``(stance, target, (), None)``: the bare
+    command and ``show`` stand as ``("show", None, (),
+    None)``; ``releases``, ``index`` and ``verdict`` name
+    their own stance with no target; ``release <release>``
+    names one release; ``record <release>`` and
+    ``standing <release>`` name one release alone - an audit
+    record is keyed by its release, never by a pair;
+    ``report <book>`` names one book and the bare
+    ``report`` stance names the session's audit
+    reports. Anything else raises ValueError carrying
+    the usage line, exactly as the sibling parsers
+    refuse.
+    """
+    text = (args or "").strip()
+    if not text or text == "show":
+        return ("show", None, (), None)
+    parts = text.split()
+    head, rest = parts[0], parts[1:]
+    if head in ("releases", "index", "verdict"):
+        if rest:
+            raise ValueError(RELEASESHAPING_USAGE)
+        return (head, None, (), None)
+    if head == "release":
+        if len(rest) != 1:
+            raise ValueError(RELEASESHAPING_USAGE)
+        return (head, rest[0], (), None)
+    if head in ("record", "standing"):
+        if len(rest) != 1:
+            raise ValueError(RELEASESHAPING_USAGE)
+        return (head, rest[0], (), None)
+    if head == "report":
+        if not rest:
+            return ("reports", None, (), None)
+        if len(rest) != 1:
+            raise ValueError(RELEASESHAPING_USAGE)
+        return ("report", rest[0], (), None)
+    raise ValueError(RELEASESHAPING_USAGE)
+
+
+#: The /roadmapaudit slash grammar (M-270, agent layer).
+ROADMAPAUDIT_USAGE = (
+    "Usage: /roadmapaudit | /roadmapaudit parts | "
+    "/roadmapaudit part <part> | /roadmapaudit record "
+    "<part> | /roadmapaudit standing "
+    "<part> | /roadmapaudit report | "
+    "/roadmapaudit report <book> | "
+    "/roadmapaudit index | /roadmapaudit verdict")
+
+
+def _ra_entry_dict(entry: Any) -> dict[str, Any]:
+    """One audit part registry entry, as plain data (M-270)."""
+    return {"id": entry.id, "doctrine": entry.doctrine,
+            "subject": entry.subject,
+            "standing": entry.standing, "reason": entry.reason}
+
+
+
+def _ra_record_dict(record: Any) -> dict[str, Any]:
+    """One truth-proof part record, as plain data (M-270)."""
+    return {"part": record.part,
+            "work": record.work,
+            "date": record.date,
+            "disposition": record.disposition,
+            "owner": record.owner,
+            "proof_kind": record.proof_kind,
+            "stages": list(record.stages),
+            "claims": list(record.claims)}
+
+
+
+def _ra_standing_dict(standing: Any) -> dict[str, Any]:
+    """One derived run standing, as plain data (M-270)."""
+    return {"held": standing.held, "stage": standing.stage,
+            "grade": standing.grade,
+            "gaps": list(standing.gaps)}
+
+
+def _ra_report_dict(report: Any) -> dict[str, Any]:
+    """One part report, as plain data (M-270)."""
+    return {"book": report.book,
+            "entry": report.entry, "report": report.report,
+            "date": report.date,
+            "done_count": report.done_count,
+            "partial_count": report.partial_count,
+            "not_proven_count": report.not_proven_count,
+            "total_parts": report.total_parts,
+            "claims": list(report.claims),
+            "state": report.state, "certified": report.certified,
+            "inflated": report.inflated}
+
+
+
+def _ra_report_text(report: Any) -> str:
+    """One part report told in plain words (M-270)."""
+    return (f"{report.book} <- {report.entry}: "
+            f"report - {report.report} (state: "
+            f"{report.state}; a report is never "
+            "inflated here)")
+
+
+
+def _ra_coerce_record(record: Any):
+    """A part record from a record or a plain telling (M-270)."""
+    from ..core.roadmap_audit import RoadmapAuditRecord
+    if isinstance(record, RoadmapAuditRecord):
+        return record
+    if isinstance(record, dict):
+        return RoadmapAuditRecord(
+            part=record["part"],
+            work=record["work"],
+            date=record["date"],
+            disposition=record["disposition"],
+            owner=record["owner"],
+            proof_kind=record["proof_kind"],
+            stages=tuple(record.get("stages", ())),
+            claims=tuple(record.get("claims", ())))
+    return RoadmapAuditRecord(
+        part=record.part, work=record.work,
+        date=record.date,
+        disposition=record.disposition,
+        owner=record.owner,
+        proof_kind=record.proof_kind,
+        stages=tuple(record.stages),
+        claims=tuple(record.claims))
+
+
+class RoadmapAuditRegistry:
+    """Session registry for the Roadmap audit (M-270).
+
+    The registry lives in the agent layer alone - it is
+    session state, not a stored setting - and wraps the
+    pure layer (``mythic_agent.core.roadmap_audit``):
+    it holds the shipped part registry (one entry per
+    part of the road, held as data) beside the
+    part records held one by one for the session,
+    one record per part, and the privacy
+    reports held for the session, one report per book. A
+    record is validated whole by the pure layer before it
+    is held - a record naming an unknown part,
+    stage or evidence kind refuses by name here too, and a
+    refusal holds nothing new. A second record for a
+    part already held refuses likewise.
+    Reports are held only through the pure layer's report
+    road - state ready by default, may be marked shared by
+    a human, a certification claimed only when every
+    combination stands answered, and never inflated:
+    the report tells the findings exactly as they
+    stand. Holding runs no test, times no start and
+    probes no network: the registry holds tellings as
+    data, alone.
+    """
+
+    def __init__(self) -> None:
+        from ..core.roadmap_audit import default_registry
+        self._part_registry = default_registry()
+        self._records: dict[tuple, Any] = {}
+        self._reports: dict[str, Any] = {}
+
+    def parts(self):
+        """The shipped part registry held by the session."""
+        return self._part_registry
+
+    def register_record(self, record: Any):
+        """Hold one part record, validated whole.
+
+        A second record for a part already
+        held refuses, and a refusal holds nothing new.
+        """
+        held = _ra_coerce_record(record)
+        held.validate(self._part_registry)
+        key = held.part
+        if key in self._records:
+            raise ValueError(
+                "a care record for part "
+                f"{held.part!r} already stands held "
+                "for the session")
+        self._records[key] = held
+        return held
+
+    def get_record(self, part: Any):
+        """The held record for one part."""
+        from ..core.validation import ValidationError
+        try:
+            return self._records[(part)]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no care record "
+                f"for part {part!r}") from None
+
+    def register_records(self, records: Any):
+        """Hold a set of part records, validated whole.
+
+        Every record is validated, and guideed against
+        the records already held and within the set,
+        before anything is held, so a refusal holds
+        nothing new.
+        """
+        validated = []
+        seen: set = set()
+        for record in records:
+            held = _ra_coerce_record(record)
+            held.validate(self._part_registry)
+            key = held.part
+            if key in self._records or key in seen:
+                raise ValueError(
+                    "a care record for part "
+                    f"{held.part!r} already stands "
+                    "held for the session")
+            seen.add(key)
+            validated.append(held)
+        for held in validated:
+            self._records[held.part] = held
+        return validated
+
+    def list_records(self) -> list:
+        """The part records held one by one, in hold order."""
+        return list(self._records.values())
+
+    def list_items(self) -> list:
+        """Everything held: the records and the reports."""
+        return (list(self._records.values())
+                + list(self._reports.values()))
+
+    def standings(self) -> list:
+        """The held records' standings, derived at call time."""
+        from ..core.roadmap_audit import derive_standing
+        return [derive_standing(record, self._part_registry)
+                for record in self._records.values()]
+
+    def hold_report(self, book: Any, entry: Any,
+                      report: Any, date: Any,
+                      done_count: Any, partial_count: Any,
+                      not_proven_count: Any,
+                      total_parts: Any,
+                      claims: Any = (),
+                      state: Any = "ready",
+                      certified: Any = False):
+        """Prepare one part report, held for the session.
+
+        The report is shaped by the pure layer alone -
+        a state word outside ready/shared refuses by name
+        there, a certification short of every part answered
+        refuses there, and a report is never inflated. A
+        second report for a book already held refuses
+        likewise.
+        """
+        from ..core.roadmap_audit import prepare_report
+        report = prepare_report(book, entry, report,
+                                 date, done_count,
+                                 partial_count,
+                                 not_proven_count,
+                                 total_parts,
+                                 claims=tuple(claims),
+                                 state=state, certified=certified)
+        if report.book in self._reports:
+            raise ValueError(
+                "an part report for book "
+                f"{report.book!r} already stands held "
+                "for the session")
+        self._reports[report.book] = report
+        return report
+
+    def get_report(self, book: Any):
+        """The held part report for one book."""
+        from ..core.validation import ValidationError
+        try:
+            return self._reports[book]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no part report for "
+                f"book {book!r}") from None
+
+    def list_reports(self) -> list:
+        """The part reports held, in hold order."""
+        return list(self._reports.values())
+
+    def book(self):
+        """The held pieces composed as a Roadmap audit book.
+
+        The book is plain data: the shipped part
+        registry's entries beside the part records
+        and part reports held for the session, under the
+        pure layer's schema word.
+        """
+        from ..core.roadmap_audit import ROADMAP_AUDIT_SCHEMA
+        return {
+            "schema": ROADMAP_AUDIT_SCHEMA,
+            "parts": [_ra_entry_dict(entry)
+                        for entry in self._part_registry.entries()],
+            "records": [_ra_record_dict(record)
+                        for record in self._records.values()],
+            "reports": [_ra_report_dict(verdict)
+                       for verdict in self._reports.values()],
+        }
+
+
+def parse_roadmapaudit_args(args: Any):
+    """Parse /roadmapaudit arguments (M-270).
+
+    Returns ``(stance, target, (), None)``: the bare
+    command and ``show`` stand as ``("show", None, (),
+    None)``; ``parts``, ``index`` and ``verdict`` name
+    their own stance with no target; ``part <part>``
+    names one part; ``record <part>`` and
+    ``standing <part>`` name one part alone - an audit
+    record is keyed by its part, never by a pair;
+    ``report <book>`` names one book and the bare
+    ``report`` stance names the session's audit
+    reports. Anything else raises ValueError carrying
+    the usage line, exactly as the sibling parsers
+    refuse.
+    """
+    text = (args or "").strip()
+    if not text or text == "show":
+        return ("show", None, (), None)
+    parts = text.split()
+    head, rest = parts[0], parts[1:]
+    if head in ("parts", "index", "verdict"):
+        if rest:
+            raise ValueError(ROADMAPAUDIT_USAGE)
+        return (head, None, (), None)
+    if head == "part":
+        if len(rest) != 1:
+            raise ValueError(ROADMAPAUDIT_USAGE)
+        return (head, rest[0], (), None)
+    if head in ("record", "standing"):
+        if len(rest) != 1:
+            raise ValueError(ROADMAPAUDIT_USAGE)
+        return (head, rest[0], (), None)
+    if head == "report":
+        if not rest:
+            return ("reports", None, (), None)
+        if len(rest) != 1:
+            raise ValueError(ROADMAPAUDIT_USAGE)
+        return ("report", rest[0], (), None)
+    raise ValueError(ROADMAPAUDIT_USAGE)
+
+
+#: The /retrolessons slash grammar (M-271, agent layer).
+RETROLESSONS_USAGE = (
+    "Usage: /retrolessons | /retrolessons lessons | "
+    "/retrolessons lesson <lesson> | /retrolessons record "
+    "<lesson> | /retrolessons standing "
+    "<lesson> | /retrolessons report | "
+    "/retrolessons report <book> | "
+    "/retrolessons index | /retrolessons verdict")
+
+
+def _rl_entry_dict(entry: Any) -> dict[str, Any]:
+    """One audit lesson registry entry, as plain data (M-271)."""
+    return {"id": entry.id, "doctrine": entry.doctrine,
+            "subject": entry.subject,
+            "standing": entry.standing, "reason": entry.reason}
+
+
+
+def _rl_record_dict(record: Any) -> dict[str, Any]:
+    """One truth-proof lesson record, as plain data (M-271)."""
+    return {"lesson": record.lesson,
+            "work": record.work,
+            "date": record.date,
+            "disposition": record.disposition,
+            "owner": record.owner,
+            "proof_kind": record.proof_kind,
+            "stages": list(record.stages),
+            "claims": list(record.claims)}
+
+
+
+def _rl_standing_dict(standing: Any) -> dict[str, Any]:
+    """One derived run standing, as plain data (M-271)."""
+    return {"held": standing.held, "stage": standing.stage,
+            "grade": standing.grade,
+            "gaps": list(standing.gaps)}
+
+
+def _rl_report_dict(report: Any) -> dict[str, Any]:
+    """One lesson report, as plain data (M-271)."""
+    return {"book": report.book,
+            "entry": report.entry, "report": report.report,
+            "date": report.date,
+            "kept_count": report.kept_count,
+            "roaded_count": report.roaded_count,
+            "dropped_count": report.dropped_count,
+            "total_lessons": report.total_lessons,
+            "claims": list(report.claims),
+            "state": report.state, "certified": report.certified,
+            "inflated": report.inflated}
+
+
+
+def _rl_report_text(report: Any) -> str:
+    """One lesson report told in plain words (M-271)."""
+    return (f"{report.book} <- {report.entry}: "
+            f"report - {report.report} (state: "
+            f"{report.state}; a report is never "
+            "inflated here)")
+
+
+
+def _rl_coerce_record(record: Any):
+    """A lesson record from a record or a plain telling (M-271)."""
+    from ..core.retro_lessons import RetroRecord
+    if isinstance(record, RetroRecord):
+        return record
+    if isinstance(record, dict):
+        return RetroRecord(
+            lesson=record["lesson"],
+            work=record["work"],
+            date=record["date"],
+            disposition=record["disposition"],
+            owner=record["owner"],
+            proof_kind=record["proof_kind"],
+            stages=tuple(record.get("stages", ())),
+            claims=tuple(record.get("claims", ())))
+    return RetroRecord(
+        lesson=record.lesson, work=record.work,
+        date=record.date,
+        disposition=record.disposition,
+        owner=record.owner,
+        proof_kind=record.proof_kind,
+        stages=tuple(record.stages),
+        claims=tuple(record.claims))
+
+
+class RetroLessonsRegistry:
+    """Session registry for the Retro and lessons (M-271).
+
+    The registry lives in the agent layer alone - it is
+    session state, not a stored setting - and wraps the
+    pure layer (``mythic_agent.core.retro_lessons``):
+    it holds the shipped lesson registry (one entry per
+    lesson of the road, held as data) beside the
+    lesson records held one by one for the session,
+    one record per lesson, and the privacy
+    reports held for the session, one report per book. A
+    record is validated whole by the pure layer before it
+    is held - a record naming an unknown lesson,
+    stage or evidence kind refuses by name here too, and a
+    refusal holds nothing new. A second record for a
+    lesson already held refuses likewise.
+    Reports are held only through the pure layer's report
+    road - state ready by default, may be marked shared by
+    a human, a certification claimed only when every
+    combination stands answered, and never inflated:
+    the report tells the findings exactly as they
+    stand. Holding runs no test, times no start and
+    probes no network: the registry holds tellings as
+    data, alone.
+    """
+
+    def __init__(self) -> None:
+        from ..core.retro_lessons import default_registry
+        self._lesson_registry = default_registry()
+        self._records: dict[tuple, Any] = {}
+        self._reports: dict[str, Any] = {}
+
+    def lessons(self):
+        """The shipped lesson registry held by the session."""
+        return self._lesson_registry
+
+    def register_record(self, record: Any):
+        """Hold one lesson record, validated whole.
+
+        A second record for a lesson already
+        held refuses, and a refusal holds nothing new.
+        """
+        held = _rl_coerce_record(record)
+        held.validate(self._lesson_registry)
+        key = held.lesson
+        if key in self._records:
+            raise ValueError(
+                "a care record for lesson "
+                f"{held.lesson!r} already stands held "
+                "for the session")
+        self._records[key] = held
+        return held
+
+    def get_record(self, lesson: Any):
+        """The held record for one lesson."""
+        from ..core.validation import ValidationError
+        try:
+            return self._records[(lesson)]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no care record "
+                f"for lesson {lesson!r}") from None
+
+    def register_records(self, records: Any):
+        """Hold a set of lesson records, validated whole.
+
+        Every record is validated, and guideed against
+        the records already held and within the set,
+        before anything is held, so a refusal holds
+        nothing new.
+        """
+        validated = []
+        seen: set = set()
+        for record in records:
+            held = _rl_coerce_record(record)
+            held.validate(self._lesson_registry)
+            key = held.lesson
+            if key in self._records or key in seen:
+                raise ValueError(
+                    "a care record for lesson "
+                    f"{held.lesson!r} already stands "
+                    "held for the session")
+            seen.add(key)
+            validated.append(held)
+        for held in validated:
+            self._records[held.lesson] = held
+        return validated
+
+    def list_records(self) -> list:
+        """The lesson records held one by one, in hold order."""
+        return list(self._records.values())
+
+    def list_items(self) -> list:
+        """Everything held: the records and the reports."""
+        return (list(self._records.values())
+                + list(self._reports.values()))
+
+    def standings(self) -> list:
+        """The held records' standings, derived at call time."""
+        from ..core.retro_lessons import derive_standing
+        return [derive_standing(record, self._lesson_registry)
+                for record in self._records.values()]
+
+    def hold_report(self, book: Any, entry: Any,
+                      report: Any, date: Any,
+                      kept_count: Any, roaded_count: Any,
+                      dropped_count: Any,
+                      total_lessons: Any,
+                      claims: Any = (),
+                      state: Any = "ready",
+                      certified: Any = False):
+        """Prepare one lesson report, held for the session.
+
+        The report is shaped by the pure layer alone -
+        a state word outside ready/shared refuses by name
+        there, a certification short of every lesson answered
+        refuses there, and a report is never inflated. A
+        second report for a book already held refuses
+        likewise.
+        """
+        from ..core.retro_lessons import prepare_report
+        report = prepare_report(book, entry, report,
+                                 date, kept_count,
+                                 roaded_count,
+                                 dropped_count,
+                                 total_lessons,
+                                 claims=tuple(claims),
+                                 state=state, certified=certified)
+        if report.book in self._reports:
+            raise ValueError(
+                "an lesson report for book "
+                f"{report.book!r} already stands held "
+                "for the session")
+        self._reports[report.book] = report
+        return report
+
+    def get_report(self, book: Any):
+        """The held lesson report for one book."""
+        from ..core.validation import ValidationError
+        try:
+            return self._reports[book]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no lesson report for "
+                f"book {book!r}") from None
+
+    def list_reports(self) -> list:
+        """The lesson reports held, in hold order."""
+        return list(self._reports.values())
+
+    def book(self):
+        """The held pieces composed as a Retro and lessons book.
+
+        The book is plain data: the shipped lesson
+        registry's entries beside the lesson records
+        and lesson reports held for the session, under the
+        pure layer's schema word.
+        """
+        from ..core.retro_lessons import RETRO_LESSONS_SCHEMA
+        return {
+            "schema": RETRO_LESSONS_SCHEMA,
+            "lessons": [_rl_entry_dict(entry)
+                        for entry in self._lesson_registry.entries()],
+            "records": [_rl_record_dict(record)
+                        for record in self._records.values()],
+            "reports": [_rl_report_dict(verdict)
+                       for verdict in self._reports.values()],
+        }
+
+
+def parse_retrolessons_args(args: Any):
+    """Parse /retrolessons arguments (M-271).
+
+    Returns ``(stance, target, (), None)``: the bare
+    command and ``show`` stand as ``("show", None, (),
+    None)``; ``lessons``, ``index`` and ``verdict`` name
+    their own stance with no target; ``lesson <lesson>``
+    names one lesson; ``record <lesson>`` and
+    ``standing <lesson>`` name one lesson alone - an audit
+    record is keyed by its lesson, never by a pair;
+    ``report <book>`` names one book and the bare
+    ``report`` stance names the session's audit
+    reports. Anything else raises ValueError carrying
+    the usage line, exactly as the sibling parsers
+    refuse.
+    """
+    text = (args or "").strip()
+    if not text or text == "show":
+        return ("show", None, (), None)
+    lessons = text.split()
+    head, rest = lessons[0], lessons[1:]
+    if head in ("lessons", "index", "verdict"):
+        if rest:
+            raise ValueError(RETROLESSONS_USAGE)
+        return (head, None, (), None)
+    if head == "lesson":
+        if len(rest) != 1:
+            raise ValueError(RETROLESSONS_USAGE)
+        return (head, rest[0], (), None)
+    if head in ("record", "standing"):
+        if len(rest) != 1:
+            raise ValueError(RETROLESSONS_USAGE)
+        return (head, rest[0], (), None)
+    if head == "report":
+        if not rest:
+            return ("reports", None, (), None)
+        if len(rest) != 1:
+            raise ValueError(RETROLESSONS_USAGE)
+        return ("report", rest[0], (), None)
+    raise ValueError(RETROLESSONS_USAGE)
+
+
+#: The /finalreport slash grammar (M-272, agent layer).
+FINALREPORT_USAGE = (
+    "Usage: /finalreport | /finalreport sections | "
+    "/finalreport section <section> | /finalreport record "
+    "<section> | /finalreport standing "
+    "<section> | /finalreport report | "
+    "/finalreport report <book> | "
+    "/finalreport index | /finalreport verdict")
+
+
+def _fr_entry_dict(entry: Any) -> dict[str, Any]:
+    """One report section registry entry, as plain data (M-272)."""
+    return {"id": entry.id, "doctrine": entry.doctrine,
+            "subject": entry.subject,
+            "standing": entry.standing, "reason": entry.reason}
+
+
+
+def _fr_record_dict(record: Any) -> dict[str, Any]:
+    """One truth-proof section record, as plain data (M-272)."""
+    return {"section": record.section,
+            "work": record.work,
+            "date": record.date,
+            "disposition": record.disposition,
+            "owner": record.owner,
+            "proof_kind": record.proof_kind,
+            "stages": list(record.stages),
+            "claims": list(record.claims)}
+
+
+
+def _fr_standing_dict(standing: Any) -> dict[str, Any]:
+    """One derived run standing, as plain data (M-272)."""
+    return {"held": standing.held, "stage": standing.stage,
+            "grade": standing.grade,
+            "gaps": list(standing.gaps)}
+
+
+def _fr_report_dict(report: Any) -> dict[str, Any]:
+    """One section report, as plain data (M-272)."""
+    return {"book": report.book,
+            "entry": report.entry, "report": report.report,
+            "date": report.date,
+            "proven_count": report.proven_count,
+            "partial_count": report.partial_count,
+            "not_proven_count": report.not_proven_count,
+            "total_sections": report.total_sections,
+            "claims": list(report.claims),
+            "state": report.state, "certified": report.certified,
+            "inflated": report.inflated}
+
+
+
+def _fr_report_text(report: Any) -> str:
+    """One section report told in plain words (M-272)."""
+    return (f"{report.book} <- {report.entry}: "
+            f"report - {report.report} (state: "
+            f"{report.state}; a report is never "
+            "inflated here)")
+
+
+
+def _fr_coerce_record(record: Any):
+    """A section record from a record or a plain telling (M-272)."""
+    from ..core.final_report import FinalReportRecord
+    if isinstance(record, FinalReportRecord):
+        return record
+    if isinstance(record, dict):
+        return FinalReportRecord(
+            section=record["section"],
+            work=record["work"],
+            date=record["date"],
+            disposition=record["disposition"],
+            owner=record["owner"],
+            proof_kind=record["proof_kind"],
+            stages=tuple(record.get("stages", ())),
+            claims=tuple(record.get("claims", ())))
+    return FinalReportRecord(
+        section=record.section, work=record.work,
+        date=record.date,
+        disposition=record.disposition,
+        owner=record.owner,
+        proof_kind=record.proof_kind,
+        stages=tuple(record.stages),
+        claims=tuple(record.claims))
+
+
+class FinalReportRegistry:
+    """Session registry for the Final report (M-272).
+
+    The registry lives in the agent layer alone - it is
+    session state, not a stored setting - and wraps the
+    pure layer (``mythic_agent.core.final_report``):
+    it holds the shipped section registry (one entry per
+    section of the road, held as data) beside the
+    section records held one by one for the session,
+    one record per section, and the privacy
+    reports held for the session, one report per book. A
+    record is validated whole by the pure layer before it
+    is held - a record naming an unknown section,
+    stage or evidence kind refuses by name here too, and a
+    refusal holds nothing new. A second record for a
+    section already held refuses likewise.
+    Reports are held only through the pure layer's report
+    road - state ready by default, may be marked shared by
+    a human, a certification claimed only when every
+    combination stands answered, and never inflated:
+    the report tells the findings exactly as they
+    stand. Holding runs no test, times no start and
+    probes no network: the registry holds tellings as
+    data, alone.
+    """
+
+    def __init__(self) -> None:
+        from ..core.final_report import default_registry
+        self._section_registry = default_registry()
+        self._records: dict[tuple, Any] = {}
+        self._reports: dict[str, Any] = {}
+
+    def sections(self):
+        """The shipped section registry held by the session."""
+        return self._section_registry
+
+    def register_record(self, record: Any):
+        """Hold one section record, validated whole.
+
+        A second record for a section already
+        held refuses, and a refusal holds nothing new.
+        """
+        held = _fr_coerce_record(record)
+        held.validate(self._section_registry)
+        key = held.section
+        if key in self._records:
+            raise ValueError(
+                "a care record for section "
+                f"{held.section!r} already stands held "
+                "for the session")
+        self._records[key] = held
+        return held
+
+    def get_record(self, section: Any):
+        """The held record for one section."""
+        from ..core.validation import ValidationError
+        try:
+            return self._records[(section)]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no care record "
+                f"for section {section!r}") from None
+
+    def register_records(self, records: Any):
+        """Hold a set of section records, validated whole.
+
+        Every record is validated, and guideed against
+        the records already held and within the set,
+        before anything is held, so a refusal holds
+        nothing new.
+        """
+        validated = []
+        seen: set = set()
+        for record in records:
+            held = _fr_coerce_record(record)
+            held.validate(self._section_registry)
+            key = held.section
+            if key in self._records or key in seen:
+                raise ValueError(
+                    "a care record for section "
+                    f"{held.section!r} already stands "
+                    "held for the session")
+            seen.add(key)
+            validated.append(held)
+        for held in validated:
+            self._records[held.section] = held
+        return validated
+
+    def list_records(self) -> list:
+        """The section records held one by one, in hold order."""
+        return list(self._records.values())
+
+    def list_items(self) -> list:
+        """Everything held: the records and the reports."""
+        return (list(self._records.values())
+                + list(self._reports.values()))
+
+    def standings(self) -> list:
+        """The held records' standings, derived at call time."""
+        from ..core.final_report import derive_standing
+        return [derive_standing(record, self._section_registry)
+                for record in self._records.values()]
+
+    def hold_report(self, book: Any, entry: Any,
+                      report: Any, date: Any,
+                      proven_count: Any, partial_count: Any,
+                      not_proven_count: Any,
+                      total_sections: Any,
+                      claims: Any = (),
+                      state: Any = "ready",
+                      certified: Any = False):
+        """Prepare one section report, held for the session.
+
+        The report is shaped by the pure layer alone -
+        a state word outside ready/shared refuses by name
+        there, a certification short of every section answered
+        refuses there, and a report is never inflated. A
+        second report for a book already held refuses
+        likewise.
+        """
+        from ..core.final_report import prepare_report
+        report = prepare_report(book, entry, report,
+                                 date, proven_count,
+                                 partial_count,
+                                 not_proven_count,
+                                 total_sections,
+                                 claims=tuple(claims),
+                                 state=state, certified=certified)
+        if report.book in self._reports:
+            raise ValueError(
+                "an section report for book "
+                f"{report.book!r} already stands held "
+                "for the session")
+        self._reports[report.book] = report
+        return report
+
+    def get_report(self, book: Any):
+        """The held section report for one book."""
+        from ..core.validation import ValidationError
+        try:
+            return self._reports[book]
+        except KeyError:
+            raise ValidationError(
+                "the session holds no section report for "
+                f"book {book!r}") from None
+
+    def list_reports(self) -> list:
+        """The section reports held, in hold order."""
+        return list(self._reports.values())
+
+    def book(self):
+        """The held pieces composed as a Final report book.
+
+        The book is plain data: the shipped section
+        registry's entries beside the section records
+        and section reports held for the session, under the
+        pure layer's schema word.
+        """
+        from ..core.final_report import FINAL_REPORT_SCHEMA
+        return {
+            "schema": FINAL_REPORT_SCHEMA,
+            "sections": [_fr_entry_dict(entry)
+                        for entry in self._section_registry.entries()],
+            "records": [_fr_record_dict(record)
+                        for record in self._records.values()],
+            "reports": [_fr_report_dict(verdict)
+                       for verdict in self._reports.values()],
+        }
+
+
+def parse_finalreport_args(args: Any):
+    """Parse /finalreport arguments (M-272).
+
+    Returns ``(stance, target, (), None)``: the bare
+    command and ``show`` stand as ``("show", None, (),
+    None)``; ``sections``, ``index`` and ``verdict`` name
+    their own stance with no target; ``section <section>``
+    names one section; ``record <section>`` and
+    ``standing <section>`` name one section alone - an report
+    record is keyed by its section, never by a pair;
+    ``report <book>`` names one book and the bare
+    ``report`` stance names the session's report
+    reports. Anything else raises ValueError carrying
+    the usage line, exactly as the sibling parsers
+    refuse.
+    """
+    text = (args or "").strip()
+    if not text or text == "show":
+        return ("show", None, (), None)
+    sections = text.split()
+    head, rest = sections[0], sections[1:]
+    if head in ("sections", "index", "verdict"):
+        if rest:
+            raise ValueError(FINALREPORT_USAGE)
+        return (head, None, (), None)
+    if head == "section":
+        if len(rest) != 1:
+            raise ValueError(FINALREPORT_USAGE)
+        return (head, rest[0], (), None)
+    if head in ("record", "standing"):
+        if len(rest) != 1:
+            raise ValueError(FINALREPORT_USAGE)
+        return (head, rest[0], (), None)
+    if head == "report":
+        if not rest:
+            return ("reports", None, (), None)
+        if len(rest) != 1:
+            raise ValueError(FINALREPORT_USAGE)
+        return ("report", rest[0], (), None)
+    raise ValueError(FINALREPORT_USAGE)
+
+
 #: The /docsmcp slash grammar (M-252, agent layer).
 DOCSMCP_USAGE = (
     "Usage: /docsmcp | /docsmcp projects | "
@@ -96068,6 +97264,2518 @@ class Agent:
         if announced is None:
             announced = set()
             self._truthfulchangelog_announced = announced
+        if target in announced:
+            return
+        announced.add(target)
+        if self._session_store and self.session_id:
+            self._checkpoint(record)
+    def _releaseshaping_registry(self):
+        """The held truth-proof registry (M-269).
+
+        The registry lives in the agent layer alone - it
+        is session state, not a stored setting - and holds
+        the shipped release registry beside the session's
+        release records and release reports one by one. It
+        is created on first use, so an agent whose
+        ``__init__`` never ran still holds exactly one.
+        The attribute is named ``_releaseshaping_store``, never
+        the method's own name (the M-108 resolution).
+        """
+        registry = getattr(self, "_releaseshaping_store", None)
+        if registry is None:
+            registry = ReleaseShapingRegistry()
+            self._releaseshaping_store = registry
+        return registry
+
+    def releaseshaping_releases(self):
+        """The shipped release registry, as data (M-269).
+
+        One entry per release of the road - R-01..R-12, the twelve doctrine by subject releases - held as registry entries, each naming its doctrine, its subject and its listed standing. Resolution registers and publishes
+        nothing, runs no test and probes no
+        network.
+        """
+        return self._releaseshaping_registry().releases()
+
+    def releaseshaping_book(self):
+        """The session's Release shaping book, as data (M-269).
+
+        The held registry's book when the session holds
+        records or reports one by one - otherwise the book
+        boarded whole through
+        :meth:`record_releaseshaping_records`, or the shipped
+        release registry with nothing held until a record
+        or report is held. Resolution registers and
+        publishes nothing.
+        """
+        registry = self._releaseshaping_registry()
+        if registry.list_records() or registry.list_reports():
+            held = getattr(self, "_releaseshaping_held", None)
+            book = registry.book()
+            if held is not None and (
+                    [r["release"] for r in held["records"]]
+                    == [r["release"] for r in book["records"]]):
+                return held
+            return book
+        book = getattr(self, "_releaseshaping_held", None)
+        if book is None:
+            return registry.book()
+        return book
+
+    def _releaseshaping_effective_record(self, release: Any):
+        """The record an release's standing is derived from (M-269).
+
+        The held record when one stands; otherwise an
+        empty record - no stage walked, no claim rested
+        on, no date, no owner named - so an unheld
+        release derives an honest open standing naming its
+        gaps, never a dressed claim: an absent finding
+        reads as unanswered. An unknown release refuses by
+        name through the shipped registry first.
+        """
+        from ..core.release_shaping import ReleaseShapingRecord
+        registry = self._releaseshaping_registry()
+        registry.releases().get(release)
+        try:
+            return registry.get_record(release)
+        except ValueError:
+            return ReleaseShapingRecord(
+                release=release, work="unrecorded",
+                date="",
+                disposition="NOT_READY",
+                owner="",
+                proof_kind="none",
+                stages=(), claims=())
+
+    def _releaseshaping_screen(self):
+        """The release shaping screen, in plain words (M-269).
+
+        The shipped releases first, then the held records
+        told by the pure layer - a held record reads
+        "held as answered" there - then each held
+        report. With no record held, the screen says
+        so plainly: a release counts READY only on
+        held proof measured in the release itself
+        resting on held evidence, and every
+        other release ships SHAPING or NOT READY with a named owner, in the open.
+        """
+        from ..core.release_shaping import (
+            format_releases, format_records)
+        registry = self._releaseshaping_registry()
+        lines = [format_releases(registry.releases())]
+        records = registry.list_records()
+        if records:
+            lines.append(format_records(records, registry.releases()))
+        else:
+            lines.append(
+                "Release shaping records: none recorded "
+                "this session - a release counts READY "
+                "only on held proof measured "
+                "in the release itself resting on "
+                "held evidence, and every "
+                "other release ships SHAPING or NOT READY with a named "
+                "owner, in the open, never silent.")
+        for report in registry.list_reports():
+            lines.append(_rs_report_text(report))
+        return "\n".join(lines)
+    def releaseshaping_status(self) -> dict[str, Any]:
+        """The Release shaping account, in plain data (M-269).
+
+        The shipped release registry's entries and the
+        release records and release reports held this session as
+        plain records (empty until held), the session
+        book's record (the shipped release registry with
+        nothing held - until items are held), the records
+        standing held and still open derived at call time,
+        the index and verdict derived at call time, the
+        releases and records told in plain words through the
+        pure formatters, and the plain explanation. A
+        session holding no record for a finding derives that
+        finding's open standing. Resolution registers and
+        publishes nothing, runs no test and probes
+        no network: this layer tells only.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        held_records = registry.list_records()
+        book = self.releaseshaping_book()
+        index = self.releaseshaping_index()
+        return {
+            "records": [_rs_record_dict(r)
+                        for r in held_records],
+            "releases": [_rs_entry_dict(e)
+                        for e in registry.releases().entries()],
+            "book": (book if held_records
+                     or registry.list_reports()
+                     or getattr(self, "_releaseshaping_held",
+                                None) is not None else None),
+            "releaseshaping_book": {
+                "schema": camp_module.RELEASE_SHAPING_SCHEMA,
+                "releases": book["releases"],
+                "records": book["records"],
+                "reports": book["reports"],
+            },
+            "held": index["index"]["held"],
+            "open": index["index"]["gaps"],
+            "index": index["index"],
+            "verdict": self.releaseshaping_verdict()["verdict"],
+            "releases_text": camp_module.format_releases(
+                registry.releases()),
+            "records_text": "\n".join(
+                camp_module.format_record(record)
+                for record in held_records),
+            "reports": [_rs_report_dict(d)
+                       for d in registry.list_reports()],
+            "plain_words": camp_module.PLAIN_EXPLANATION,
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+            "usage": RELEASESHAPING_USAGE,
+        }
+
+    def get_releaseshaping_release(self, release: Any):
+        """The one release entry a release name names (M-269).
+
+        The shipped release registry answers: a release the
+        release book does not hold refuses by name, exactly
+        as the pure layer answers. Resolution registers
+        and publishes nothing.
+        """
+        return self._releaseshaping_registry().releases().get(release)
+
+    def get_releaseshaping_record(self, release: Any):
+        """The one record a release names (M-269).
+
+        The session's held registry answers: a finding the
+        session holds no record for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._releaseshaping_registry().get_record(release)
+
+    def releaseshaping_standing(self, release: Any):
+        """Derive one finding's standing (M-269).
+
+        The standing is derived at call time by the pure
+        layer from the finding's effective record - the held
+        record, or the honest empty record while none
+        stands held: held only on a full legal walk
+        resting on held evidence, with the
+        finding resting on held evidence, otherwise
+        open, naming every gap. Deriving registers and
+        publishes nothing.
+        """
+        from ..core.release_shaping import derive_standing
+        registry = self._releaseshaping_registry()
+        return derive_standing(
+            self._releaseshaping_effective_record(release),
+            registry.releases())
+
+    def releases_for_disposition(self, disposition_word: Any):
+        """The held records carrying one disposition (M-269)."""
+        if disposition_word is None or not str(disposition_word).strip():
+            raise ValueError(
+                "a disposition must be named to list its records")
+        return [r for r in
+                self._releaseshaping_registry().list_records()
+                if r.disposition == disposition_word]
+
+
+    def releaseshaping_held(self):
+        """The records whose standing stands held (M-269)."""
+        registry = self._releaseshaping_registry()
+        return [f"{r.release}"
+                for r in registry.list_records()
+                if self.releaseshaping_standing(r.release).held]
+
+    def releaseshaping_index(self) -> dict[str, Any]:
+        """Derive the Release shaping index at call time (M-269).
+
+        The index is derived from every held record
+        alone - each held record's derived standing, the
+        held records named and the open records named in
+        its gaps. Deriving registers and publishes nothing,
+        runs no test and probes no network.
+        Returns the derived index record, the rendered
+        records, the screen and the plain explanation.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        records = registry.list_records()
+        standings = []
+        for record in records:
+            standing = self.releaseshaping_standing(record.release)
+            standings.append({
+                "release": record.release,
+                **_rs_standing_dict(standing)})
+        index = {
+            "type": "releaseshaping_index",
+            "slice": camp_module.RELEASE_SHAPING_SLICE,
+            "schema": camp_module.RELEASE_SHAPING_SCHEMA,
+            "standings": standings,
+            "held": [f"{s['release']}"
+                     for s in standings if s["held"]],
+            "gaps": [f"{s['release']}"
+                     for s in standings if not s["held"]],
+            "total": len(standings),
+        }
+        return {
+            "index": index,
+            "index_text": "\n".join(
+                camp_module.format_record(record)
+                for record in records),
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def releaseshaping_verdict(self) -> dict[str, Any]:
+        """Derive the Release shaping verdict at call time (M-269).
+
+        The verdict is derived from every held record
+        alone: ``held`` when records stand held and every
+        held record's standing stands held on held
+        code evidence, with every finding
+        resting on held evidence, ``open`` while no record stands held or any held
+        record stands short of held - with the held and
+        open records named either way. Deriving registers
+        and publishes nothing. Returns the verdict record,
+        its plain-words telling, the screen and the plain
+        explanation.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        records = registry.list_records()
+        held = self.releaseshaping_held()
+        open_keys = [f"{r.release}"
+                     for r in records
+                     if f"{r.release}" not in held]
+        if records and not open_keys:
+            word = "held"
+            telling = (
+                "Release shaping stands held: every recorded "
+                "release rests on held evidence "
+                "and stands answered - " + ", ".join(held) + ".")
+        elif not records:
+            word = "open"
+            telling = (
+                "Release shaping stands open: no release "
+                "is recorded this session - an absent "
+                "release reads as unknown, never "
+                "as answered.")
+        else:
+            word = "open"
+            telling = (
+                "Release shaping stands open: a release "
+                "is held only when it rests on held "
+                "local evidence and stands answered, "
+                "and these releases "
+                "stand short of held - "
+                + ", ".join(open_keys) + ".")
+        verdict = {
+            "type": "releaseshaping_verdict",
+            "slice": camp_module.RELEASE_SHAPING_SLICE,
+            "verdict": word,
+            "held": held,
+            "open": open_keys,
+        }
+        return {
+            "verdict": verdict,
+            "verdict_text": telling,
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_releaseshaping_record(
+            self, record: Any) -> dict[str, Any]:
+        """Hold one release record for the session (M-269).
+
+        The record is held whole by the session registry
+        before it is held: a record naming an unknown
+        release, stage or evidence kind refuses by
+        name on this road too, and a refusal holds nothing
+        new and publishes nothing. A held record is
+        published as its ``releaseshaping_record``
+        session-news record through the checkpoint road.
+        Returns the held record, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Holding a record runs no test
+        and probes no network: the telling stands on
+        this layer's book, as data.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        held = registry.register_record(record)
+        news = {"type": "releaseshaping_record",
+                **_rs_record_dict(held)}
+        self._publish_releaseshaping_record(news)
+        return {
+            "record": _rs_record_dict(held),
+            "record_news": news,
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_releaseshaping_records(
+            self, records: Any) -> dict[str, Any]:
+        """Hold a set of release records for the session (M-269).
+
+        Every record is held by the session registry -
+        the set is validated whole, and against the
+        records already held, before anything is held,
+        so a refusal holds nothing new. Every record is
+        published as its session news, in the order given.
+        Returns the held records, their news records,
+        the count of records held, the screen, and the
+        explanation. Registering runs no test and probes
+        no network.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        validated = registry.register_records(records)
+        news_records = [
+            {"type": "releaseshaping_record", **_rs_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_releaseshaping_record(news)
+        return {
+            "records": [_rs_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def record_releaseshaping_records(
+            self, records: Any) -> dict[str, Any]:
+        """Record a whole set of release records (M-269).
+
+        The set is validated whole before anything is
+        held, and remembered whole as the session's book;
+        the same set boarded twice refuses - fingerprinted
+        on its release key and schema. Every
+        record is held and published as its session
+        news, in the order given. Returns the held book,
+        its records, their news records, the count, the
+        screen, and the explanation. Recording runs no
+        test and probes no network.
+        """
+        from ..core import release_shaping as camp_module
+        validated = [_rs_coerce_record(record)
+                     for record in records]
+        for held in validated:
+            held.validate(
+                self._releaseshaping_registry().releases())
+        fingerprint = (
+            tuple(r.release for r in validated),
+            camp_module.RELEASE_SHAPING_SCHEMA)
+        boarded = getattr(self, "_releaseshaping_recorded", None)
+        if boarded is None:
+            boarded = set()
+            self._releaseshaping_recorded = boarded
+        if fingerprint in boarded:
+            raise ValueError(
+                "these release records are already "
+                "boarded for the session; a set is boarded once")
+        registry = self._releaseshaping_registry()
+        registry.register_records(validated)
+        boarded.add(fingerprint)
+        self._releaseshaping_held = registry.book()
+        news_records = [
+            {"type": "releaseshaping_record", **_rs_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_releaseshaping_record(news)
+        return {
+            "book": self._releaseshaping_held,
+            "records": [_rs_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def view_releaseshaping(
+            self, release: Any) -> dict[str, Any]:
+        """Stand one finding's standing on the session book (M-269).
+
+        This is the book's own viewing road: the finding's
+        release entry is read from the shipped registry and
+        its standing is derived by the pure layer from the
+        finding's effective record, and published as its
+        ``releaseshaping_standing`` session news, with the held
+        record published as its ``releaseshaping_record``
+        session news when one stands held. Returns the
+        release's entry, its derived standing, the held
+        record when one stands, their news records, the
+        screen rendered after they landed and the plain
+        explanation. HONEST BOUNDARY: viewing tells
+        findings as data alone - it runs no test,
+        probes no network and inflates nothing here.
+        """
+        from ..core import release_shaping as camp_module
+        entry = self.get_releaseshaping_release(release)
+        standing = self.releaseshaping_standing(release)
+        try:
+            held = self.get_releaseshaping_record(release)
+        except ValueError:
+            held = None
+        record_news = None
+        if held is not None:
+            record_news = {"type": "releaseshaping_record",
+                           **_rs_record_dict(held)}
+            self._publish_releaseshaping_record(record_news)
+        standing_news = {
+            "type": "releaseshaping_standing", "release": release,
+            **_rs_standing_dict(standing)}
+        self._publish_releaseshaping_record(standing_news)
+        return {
+            "release": _rs_entry_dict(entry),
+            "standing": {"release": release,
+                         **_rs_standing_dict(standing)},
+            "record": (_rs_record_dict(held)
+                       if held is not None else None),
+            "record_news": standing_news,
+            "held_record_news": record_news,
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def prepare_releaseshaping_report(
+            self, book: Any, entry: Any, report: Any,
+            date: Any, ready_count: Any, shaping_count: Any,
+            not_ready_count: Any, total_releases: Any,
+            claims: Any = (),
+            state: Any = "ready",
+            certified: Any = False
+            ) -> dict[str, Any]:
+        """Prepare one release report for the session (M-269).
+
+        The report is shaped by the pure layer alone -
+        it stands at state ready by default, may be
+        marked ``shared`` by a human, and a state
+        word outside ready/shared refuses by name;
+        a report is never inflated here, a certification
+        short of every release answered refuses there, and
+        no finding is re-audited on this road. A held report
+        is published as its ``releaseshaping_verdict``
+        session-news record through the checkpoint road.
+        Returns the held report, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Preparing audits nothing and
+        runs nothing here.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        report = registry.hold_report(book, entry, report,
+                                       date, ready_count,
+                                       shaping_count,
+                                       not_ready_count,
+                                       total_releases,
+                                       claims=claims,
+                                       state=state,
+                                       certified=certified)
+        news = {"type": "releaseshaping_verdict",
+                **_rs_report_dict(report)}
+        self._publish_releaseshaping_record(news)
+        return {
+            "report": _rs_report_dict(report),
+            "report_news": news,
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+
+    def get_releaseshaping_report(self, book: Any):
+        """The one report a book names (M-269).
+
+        The session's held registry answers: a book
+        the session holds no report for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._releaseshaping_registry().get_report(book)
+
+
+    def releaseshaping_reports(self) -> list:
+        """The release reports held for the session (M-269)."""
+        return self._releaseshaping_registry().list_reports()
+
+
+    def report_releaseshaping(self) -> dict[str, Any]:
+        """Render the session Release shaping, as a verdict (M-269).
+
+        The shipped release registry and every held
+        record's derived standing are rendered through
+        the pure formatters alone. Rendering registers and
+        publishes nothing, runs no test and probes
+        no network. Returns the book,
+        the releases, held records and reports as plain
+        records, the derived standings, the rendered
+        releases and records, the index, the verdict, the
+        screen, and the plain explanation.
+        """
+        from ..core import release_shaping as camp_module
+        registry = self._releaseshaping_registry()
+        book = self.releaseshaping_book()
+        standings = []
+        for record in registry.list_records():
+            standing = self.releaseshaping_standing(record.release)
+            standings.append({
+                "release": record.release,
+                **_rs_standing_dict(standing)})
+        return {
+            "book": book,
+            "releases": [_rs_entry_dict(e)
+                        for e in registry.releases().entries()],
+            "records": [_rs_record_dict(r)
+                        for r in registry.list_records()],
+            "reports": [_rs_report_dict(d)
+                       for d in registry.list_reports()],
+            "standings": standings,
+            "index": self.releaseshaping_index()["index"],
+            "verdict": self.releaseshaping_verdict()["verdict"],
+            "releases_text": camp_module.format_releases(
+                registry.releases()),
+            "records_text": "\n".join(
+                camp_module.format_record(
+                    self._releaseshaping_effective_record(r.release))
+                for r in registry.list_records()),
+            "screen": self._releaseshaping_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def _publish_releaseshaping_record(
+            self, record: dict[str, Any]) -> None:
+        """Publish one release record as session news (M-269).
+
+        The agent layer's ``releaseshaping_record``,
+        ``releaseshaping_standing`` and
+        ``releaseshaping_verdict`` records are journaled
+        through the same checkpoint road every sibling
+        bridge uses, when a session is granted. Each
+        record is announced at most once per telling: a
+        record under its release, its run, its date, its
+        disposition, its owner, its proof kind, its
+        walked stages and its claims, a standing under
+        its release, its held word, its stage, its grade
+        and its gaps, and a report under its book, its
+        entry, its report and its state, so a standing
+        grown by a newly held record announces again
+        as the new figure it is.
+        A foreign record type is never published on
+        this road.
+        """
+        if record.get("type") == "releaseshaping_record":
+            target = ("releaseshaping_record",
+                      record.get("release"),
+                      record.get("run"),
+                      record.get("date"),
+                      record.get("disposition"),
+                      record.get("owner"),
+                      record.get("proof_kind"),
+                      tuple(record.get("stages", [])),
+                      tuple(record.get("claims", [])))
+        elif record.get("type") == "releaseshaping_standing":
+            target = ("releaseshaping_standing",
+                      record.get("release"),
+                      record.get("held"),
+                      record.get("stage"),
+                      record.get("grade"),
+                      tuple(record.get("gaps", [])))
+        elif record.get("type") == "releaseshaping_verdict":
+            target = ("releaseshaping_verdict",
+                      record.get("book"),
+                      record.get("entry"),
+                      record.get("report"),
+                      record.get("state"))
+        else:
+            return
+        announced = getattr(self, "_releaseshaping_announced", None)
+        if announced is None:
+            announced = set()
+            self._releaseshaping_announced = announced
+        if target in announced:
+            return
+        announced.add(target)
+        if self._session_store and self.session_id:
+            self._checkpoint(record)
+    def _roadmapaudit_registry(self):
+        """The held truth-proof registry (M-270).
+
+        The registry lives in the agent layer alone - it
+        is session state, not a stored setting - and holds
+        the shipped part registry beside the session's
+        part records and part reports one by one. It
+        is created on first use, so an agent whose
+        ``__init__`` never ran still holds exactly one.
+        The attribute is named ``_roadmapaudit_store``, never
+        the method's own name (the M-108 resolution).
+        """
+        registry = getattr(self, "_roadmapaudit_store", None)
+        if registry is None:
+            registry = RoadmapAuditRegistry()
+            self._roadmapaudit_store = registry
+        return registry
+
+    def roadmapaudit_parts(self):
+        """The shipped part registry, as data (M-270).
+
+        One entry per part of the road - A-01..A-12, the twelve doctrine by subject parts - held as registry entries, each naming its doctrine, its subject and its listed standing. Resolution registers and publishes
+        nothing, runs no test and probes no
+        network.
+        """
+        return self._roadmapaudit_registry().parts()
+
+    def roadmapaudit_book(self):
+        """The session's Roadmap audit book, as data (M-270).
+
+        The held registry's book when the session holds
+        records or reports one by one - otherwise the book
+        boarded whole through
+        :meth:`record_roadmapaudit_records`, or the shipped
+        part registry with nothing held until a record
+        or report is held. Resolution registers and
+        publishes nothing.
+        """
+        registry = self._roadmapaudit_registry()
+        if registry.list_records() or registry.list_reports():
+            held = getattr(self, "_roadmapaudit_held", None)
+            book = registry.book()
+            if held is not None and (
+                    [r["part"] for r in held["records"]]
+                    == [r["part"] for r in book["records"]]):
+                return held
+            return book
+        book = getattr(self, "_roadmapaudit_held", None)
+        if book is None:
+            return registry.book()
+        return book
+
+    def _roadmapaudit_effective_record(self, part: Any):
+        """The record an part's standing is derived from (M-270).
+
+        The held record when one stands; otherwise an
+        empty record - no stage walked, no claim rested
+        on, no date, no owner named - so an unheld
+        part derives an honest open standing naming its
+        gaps, never a dressed claim: an absent finding
+        reads as unanswered. An unknown part refuses by
+        name through the shipped registry first.
+        """
+        from ..core.roadmap_audit import RoadmapAuditRecord
+        registry = self._roadmapaudit_registry()
+        registry.parts().get(part)
+        try:
+            return registry.get_record(part)
+        except ValueError:
+            return RoadmapAuditRecord(
+                part=part, work="unrecorded",
+                date="",
+                disposition="NOT_PROVEN",
+                owner="",
+                proof_kind="none",
+                stages=(), claims=())
+
+    def _roadmapaudit_screen(self):
+        """The roadmap audit screen, in plain words (M-270).
+
+        The shipped parts first, then the held records
+        told by the pure layer - a held record reads
+        "held as answered" there - then each held
+        report. With no record held, the screen says
+        so plainly: a part counts DONE only on
+        held proof measured in the part itself
+        resting on held evidence, and every
+        other part ships PARTIAL or NOT PROVEN with a named owner, in the open.
+        """
+        from ..core.roadmap_audit import (
+            format_parts, format_records)
+        registry = self._roadmapaudit_registry()
+        lines = [format_parts(registry.parts())]
+        records = registry.list_records()
+        if records:
+            lines.append(format_records(records, registry.parts()))
+        else:
+            lines.append(
+                "Roadmap audit records: none recorded "
+                "this session - a part counts DONE "
+                "only on held proof measured "
+                "in the part itself resting on "
+                "held evidence, and every "
+                "other part ships PARTIAL or NOT PROVEN with a named "
+                "owner, in the open, never silent.")
+        for report in registry.list_reports():
+            lines.append(_ra_report_text(report))
+        return "\n".join(lines)
+    def roadmapaudit_status(self) -> dict[str, Any]:
+        """The Roadmap audit account, in plain data (M-270).
+
+        The shipped part registry's entries and the
+        part records and part reports held this session as
+        plain records (empty until held), the session
+        book's record (the shipped part registry with
+        nothing held - until items are held), the records
+        standing held and still open derived at call time,
+        the index and verdict derived at call time, the
+        parts and records told in plain words through the
+        pure formatters, and the plain explanation. A
+        session holding no record for a finding derives that
+        finding's open standing. Resolution registers and
+        publishes nothing, runs no test and probes
+        no network: this layer tells only.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        held_records = registry.list_records()
+        book = self.roadmapaudit_book()
+        index = self.roadmapaudit_index()
+        return {
+            "records": [_ra_record_dict(r)
+                        for r in held_records],
+            "parts": [_ra_entry_dict(e)
+                        for e in registry.parts().entries()],
+            "book": (book if held_records
+                     or registry.list_reports()
+                     or getattr(self, "_roadmapaudit_held",
+                                None) is not None else None),
+            "roadmapaudit_book": {
+                "schema": camp_module.ROADMAP_AUDIT_SCHEMA,
+                "parts": book["parts"],
+                "records": book["records"],
+                "reports": book["reports"],
+            },
+            "held": index["index"]["held"],
+            "open": index["index"]["gaps"],
+            "index": index["index"],
+            "verdict": self.roadmapaudit_verdict()["verdict"],
+            "parts_text": camp_module.format_parts(
+                registry.parts()),
+            "records_text": "\n".join(
+                camp_module.format_record(record)
+                for record in held_records),
+            "reports": [_ra_report_dict(d)
+                       for d in registry.list_reports()],
+            "plain_words": camp_module.PLAIN_EXPLANATION,
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+            "usage": ROADMAPAUDIT_USAGE,
+        }
+
+    def get_roadmapaudit_part(self, part: Any):
+        """The one part entry a part name names (M-270).
+
+        The shipped part registry answers: a part the
+        part book does not hold refuses by name, exactly
+        as the pure layer answers. Resolution registers
+        and publishes nothing.
+        """
+        return self._roadmapaudit_registry().parts().get(part)
+
+    def get_roadmapaudit_record(self, part: Any):
+        """The one record a part names (M-270).
+
+        The session's held registry answers: a finding the
+        session holds no record for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._roadmapaudit_registry().get_record(part)
+
+    def roadmapaudit_standing(self, part: Any):
+        """Derive one finding's standing (M-270).
+
+        The standing is derived at call time by the pure
+        layer from the finding's effective record - the held
+        record, or the honest empty record while none
+        stands held: held only on a full legal walk
+        resting on held evidence, with the
+        finding resting on held evidence, otherwise
+        open, naming every gap. Deriving registers and
+        publishes nothing.
+        """
+        from ..core.roadmap_audit import derive_standing
+        registry = self._roadmapaudit_registry()
+        return derive_standing(
+            self._roadmapaudit_effective_record(part),
+            registry.parts())
+
+    def parts_for_disposition(self, disposition_word: Any):
+        """The held records carrying one disposition (M-270)."""
+        if disposition_word is None or not str(disposition_word).strip():
+            raise ValueError(
+                "a disposition must be named to list its records")
+        return [r for r in
+                self._roadmapaudit_registry().list_records()
+                if r.disposition == disposition_word]
+
+
+    def roadmapaudit_held(self):
+        """The records whose standing stands held (M-270)."""
+        registry = self._roadmapaudit_registry()
+        return [f"{r.part}"
+                for r in registry.list_records()
+                if self.roadmapaudit_standing(r.part).held]
+
+    def roadmapaudit_index(self) -> dict[str, Any]:
+        """Derive the Roadmap audit index at call time (M-270).
+
+        The index is derived from every held record
+        alone - each held record's derived standing, the
+        held records named and the open records named in
+        its gaps. Deriving registers and publishes nothing,
+        runs no test and probes no network.
+        Returns the derived index record, the rendered
+        records, the screen and the plain explanation.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        records = registry.list_records()
+        standings = []
+        for record in records:
+            standing = self.roadmapaudit_standing(record.part)
+            standings.append({
+                "part": record.part,
+                **_ra_standing_dict(standing)})
+        index = {
+            "type": "roadmapaudit_index",
+            "slice": camp_module.ROADMAP_AUDIT_SLICE,
+            "schema": camp_module.ROADMAP_AUDIT_SCHEMA,
+            "standings": standings,
+            "held": [f"{s['part']}"
+                     for s in standings if s["held"]],
+            "gaps": [f"{s['part']}"
+                     for s in standings if not s["held"]],
+            "total": len(standings),
+        }
+        return {
+            "index": index,
+            "index_text": "\n".join(
+                camp_module.format_record(record)
+                for record in records),
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def roadmapaudit_verdict(self) -> dict[str, Any]:
+        """Derive the Roadmap audit verdict at call time (M-270).
+
+        The verdict is derived from every held record
+        alone: ``held`` when records stand held and every
+        held record's standing stands held on held
+        code evidence, with every finding
+        resting on held evidence, ``open`` while no record stands held or any held
+        record stands short of held - with the held and
+        open records named either way. Deriving registers
+        and publishes nothing. Returns the verdict record,
+        its plain-words telling, the screen and the plain
+        explanation.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        records = registry.list_records()
+        held = self.roadmapaudit_held()
+        open_keys = [f"{r.part}"
+                     for r in records
+                     if f"{r.part}" not in held]
+        if records and not open_keys:
+            word = "held"
+            telling = (
+                "Roadmap audit stands held: every recorded "
+                "part rests on held evidence "
+                "and stands answered - " + ", ".join(held) + ".")
+        elif not records:
+            word = "open"
+            telling = (
+                "Roadmap audit stands open: no part "
+                "is recorded this session - an absent "
+                "part reads as unknown, never "
+                "as answered.")
+        else:
+            word = "open"
+            telling = (
+                "Roadmap audit stands open: a part "
+                "is held only when it rests on held "
+                "local evidence and stands answered, "
+                "and these parts "
+                "stand short of held - "
+                + ", ".join(open_keys) + ".")
+        verdict = {
+            "type": "roadmapaudit_verdict",
+            "slice": camp_module.ROADMAP_AUDIT_SLICE,
+            "verdict": word,
+            "held": held,
+            "open": open_keys,
+        }
+        return {
+            "verdict": verdict,
+            "verdict_text": telling,
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_roadmapaudit_record(
+            self, record: Any) -> dict[str, Any]:
+        """Hold one part record for the session (M-270).
+
+        The record is held whole by the session registry
+        before it is held: a record naming an unknown
+        part, stage or evidence kind refuses by
+        name on this road too, and a refusal holds nothing
+        new and publishes nothing. A held record is
+        published as its ``roadmapaudit_record``
+        session-news record through the checkpoint road.
+        Returns the held record, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Holding a record runs no test
+        and probes no network: the telling stands on
+        this layer's book, as data.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        held = registry.register_record(record)
+        news = {"type": "roadmapaudit_record",
+                **_ra_record_dict(held)}
+        self._publish_roadmapaudit_record(news)
+        return {
+            "record": _ra_record_dict(held),
+            "record_news": news,
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_roadmapaudit_records(
+            self, records: Any) -> dict[str, Any]:
+        """Hold a set of part records for the session (M-270).
+
+        Every record is held by the session registry -
+        the set is validated whole, and against the
+        records already held, before anything is held,
+        so a refusal holds nothing new. Every record is
+        published as its session news, in the order given.
+        Returns the held records, their news records,
+        the count of records held, the screen, and the
+        explanation. Registering runs no test and probes
+        no network.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        validated = registry.register_records(records)
+        news_records = [
+            {"type": "roadmapaudit_record", **_ra_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_roadmapaudit_record(news)
+        return {
+            "records": [_ra_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def record_roadmapaudit_records(
+            self, records: Any) -> dict[str, Any]:
+        """Record a whole set of part records (M-270).
+
+        The set is validated whole before anything is
+        held, and remembered whole as the session's book;
+        the same set boarded twice refuses - fingerprinted
+        on its part key and schema. Every
+        record is held and published as its session
+        news, in the order given. Returns the held book,
+        its records, their news records, the count, the
+        screen, and the explanation. Recording runs no
+        test and probes no network.
+        """
+        from ..core import roadmap_audit as camp_module
+        validated = [_ra_coerce_record(record)
+                     for record in records]
+        for held in validated:
+            held.validate(
+                self._roadmapaudit_registry().parts())
+        fingerprint = (
+            tuple(r.part for r in validated),
+            camp_module.ROADMAP_AUDIT_SCHEMA)
+        boarded = getattr(self, "_roadmapaudit_recorded", None)
+        if boarded is None:
+            boarded = set()
+            self._roadmapaudit_recorded = boarded
+        if fingerprint in boarded:
+            raise ValueError(
+                "these part records are already "
+                "boarded for the session; a set is boarded once")
+        registry = self._roadmapaudit_registry()
+        registry.register_records(validated)
+        boarded.add(fingerprint)
+        self._roadmapaudit_held = registry.book()
+        news_records = [
+            {"type": "roadmapaudit_record", **_ra_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_roadmapaudit_record(news)
+        return {
+            "book": self._roadmapaudit_held,
+            "records": [_ra_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def view_roadmapaudit(
+            self, part: Any) -> dict[str, Any]:
+        """Stand one finding's standing on the session book (M-270).
+
+        This is the book's own viewing road: the finding's
+        part entry is read from the shipped registry and
+        its standing is derived by the pure layer from the
+        finding's effective record, and published as its
+        ``roadmapaudit_standing`` session news, with the held
+        record published as its ``roadmapaudit_record``
+        session news when one stands held. Returns the
+        part's entry, its derived standing, the held
+        record when one stands, their news records, the
+        screen rendered after they landed and the plain
+        explanation. HONEST BOUNDARY: viewing tells
+        findings as data alone - it runs no test,
+        probes no network and inflates nothing here.
+        """
+        from ..core import roadmap_audit as camp_module
+        entry = self.get_roadmapaudit_part(part)
+        standing = self.roadmapaudit_standing(part)
+        try:
+            held = self.get_roadmapaudit_record(part)
+        except ValueError:
+            held = None
+        record_news = None
+        if held is not None:
+            record_news = {"type": "roadmapaudit_record",
+                           **_ra_record_dict(held)}
+            self._publish_roadmapaudit_record(record_news)
+        standing_news = {
+            "type": "roadmapaudit_standing", "part": part,
+            **_ra_standing_dict(standing)}
+        self._publish_roadmapaudit_record(standing_news)
+        return {
+            "part": _ra_entry_dict(entry),
+            "standing": {"part": part,
+                         **_ra_standing_dict(standing)},
+            "record": (_ra_record_dict(held)
+                       if held is not None else None),
+            "record_news": standing_news,
+            "held_record_news": record_news,
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def prepare_roadmapaudit_report(
+            self, book: Any, entry: Any, report: Any,
+            date: Any, done_count: Any, partial_count: Any,
+            not_proven_count: Any, total_parts: Any,
+            claims: Any = (),
+            state: Any = "ready",
+            certified: Any = False
+            ) -> dict[str, Any]:
+        """Prepare one part report for the session (M-270).
+
+        The report is shaped by the pure layer alone -
+        it stands at state ready by default, may be
+        marked ``shared`` by a human, and a state
+        word outside ready/shared refuses by name;
+        a report is never inflated here, a certification
+        short of every part answered refuses there, and
+        no finding is re-audited on this road. A held report
+        is published as its ``roadmapaudit_verdict``
+        session-news record through the checkpoint road.
+        Returns the held report, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Preparing audits nothing and
+        runs nothing here.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        report = registry.hold_report(book, entry, report,
+                                       date, done_count,
+                                       partial_count,
+                                       not_proven_count,
+                                       total_parts,
+                                       claims=claims,
+                                       state=state,
+                                       certified=certified)
+        news = {"type": "roadmapaudit_verdict",
+                **_ra_report_dict(report)}
+        self._publish_roadmapaudit_record(news)
+        return {
+            "report": _ra_report_dict(report),
+            "report_news": news,
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+
+    def get_roadmapaudit_report(self, book: Any):
+        """The one report a book names (M-270).
+
+        The session's held registry answers: a book
+        the session holds no report for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._roadmapaudit_registry().get_report(book)
+
+
+    def roadmapaudit_reports(self) -> list:
+        """The part reports held for the session (M-270)."""
+        return self._roadmapaudit_registry().list_reports()
+
+
+    def report_roadmapaudit(self) -> dict[str, Any]:
+        """Render the session Roadmap audit, as a verdict (M-270).
+
+        The shipped part registry and every held
+        record's derived standing are rendered through
+        the pure formatters alone. Rendering registers and
+        publishes nothing, runs no test and probes
+        no network. Returns the book,
+        the parts, held records and reports as plain
+        records, the derived standings, the rendered
+        parts and records, the index, the verdict, the
+        screen, and the plain explanation.
+        """
+        from ..core import roadmap_audit as camp_module
+        registry = self._roadmapaudit_registry()
+        book = self.roadmapaudit_book()
+        standings = []
+        for record in registry.list_records():
+            standing = self.roadmapaudit_standing(record.part)
+            standings.append({
+                "part": record.part,
+                **_ra_standing_dict(standing)})
+        return {
+            "book": book,
+            "parts": [_ra_entry_dict(e)
+                        for e in registry.parts().entries()],
+            "records": [_ra_record_dict(r)
+                        for r in registry.list_records()],
+            "reports": [_ra_report_dict(d)
+                       for d in registry.list_reports()],
+            "standings": standings,
+            "index": self.roadmapaudit_index()["index"],
+            "verdict": self.roadmapaudit_verdict()["verdict"],
+            "parts_text": camp_module.format_parts(
+                registry.parts()),
+            "records_text": "\n".join(
+                camp_module.format_record(
+                    self._roadmapaudit_effective_record(r.part))
+                for r in registry.list_records()),
+            "screen": self._roadmapaudit_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def _publish_roadmapaudit_record(
+            self, record: dict[str, Any]) -> None:
+        """Publish one part record as session news (M-270).
+
+        The agent layer's ``roadmapaudit_record``,
+        ``roadmapaudit_standing`` and
+        ``roadmapaudit_verdict`` records are journaled
+        through the same checkpoint road every sibling
+        bridge uses, when a session is granted. Each
+        record is announced at most once per telling: a
+        record under its part, its run, its date, its
+        disposition, its owner, its proof kind, its
+        walked stages and its claims, a standing under
+        its part, its held word, its stage, its grade
+        and its gaps, and a report under its book, its
+        entry, its report and its state, so a standing
+        grown by a newly held record announces again
+        as the new figure it is.
+        A foreign record type is never published on
+        this road.
+        """
+        if record.get("type") == "roadmapaudit_record":
+            target = ("roadmapaudit_record",
+                      record.get("part"),
+                      record.get("run"),
+                      record.get("date"),
+                      record.get("disposition"),
+                      record.get("owner"),
+                      record.get("proof_kind"),
+                      tuple(record.get("stages", [])),
+                      tuple(record.get("claims", [])))
+        elif record.get("type") == "roadmapaudit_standing":
+            target = ("roadmapaudit_standing",
+                      record.get("part"),
+                      record.get("held"),
+                      record.get("stage"),
+                      record.get("grade"),
+                      tuple(record.get("gaps", [])))
+        elif record.get("type") == "roadmapaudit_verdict":
+            target = ("roadmapaudit_verdict",
+                      record.get("book"),
+                      record.get("entry"),
+                      record.get("report"),
+                      record.get("state"))
+        else:
+            return
+        announced = getattr(self, "_roadmapaudit_announced", None)
+        if announced is None:
+            announced = set()
+            self._roadmapaudit_announced = announced
+        if target in announced:
+            return
+        announced.add(target)
+        if self._session_store and self.session_id:
+            self._checkpoint(record)
+    def _retrolessons_registry(self):
+        """The held truth-proof registry (M-271).
+
+        The registry lives in the agent layer alone - it
+        is session state, not a stored setting - and holds
+        the shipped lesson registry beside the session's
+        lesson records and lesson reports one by one. It
+        is created on first use, so an agent whose
+        ``__init__`` never ran still holds exactly one.
+        The attribute is named ``_retrolessons_store``, never
+        the method's own name (the M-108 resolution).
+        """
+        registry = getattr(self, "_retrolessons_store", None)
+        if registry is None:
+            registry = RetroLessonsRegistry()
+            self._retrolessons_store = registry
+        return registry
+
+    def retrolessons_lessons(self):
+        """The shipped lesson registry, as data (M-271).
+
+        One entry per lesson of the road - L-01..L-12, the twelve doctrine by subject lessons - held as registry entries, each naming its doctrine, its subject and its listed standing. Resolution registers and publishes
+        nothing, runs no test and probes no
+        network.
+        """
+        return self._retrolessons_registry().lessons()
+
+    def retrolessons_book(self):
+        """The session's Retro and lessons book, as data (M-271).
+
+        The held registry's book when the session holds
+        records or reports one by one - otherwise the book
+        boarded whole through
+        :meth:`record_retrolessons_records`, or the shipped
+        lesson registry with nothing held until a record
+        or report is held. Resolution registers and
+        publishes nothing.
+        """
+        registry = self._retrolessons_registry()
+        if registry.list_records() or registry.list_reports():
+            held = getattr(self, "_retrolessons_held", None)
+            book = registry.book()
+            if held is not None and (
+                    [r["lesson"] for r in held["records"]]
+                    == [r["lesson"] for r in book["records"]]):
+                return held
+            return book
+        book = getattr(self, "_retrolessons_held", None)
+        if book is None:
+            return registry.book()
+        return book
+
+    def _retrolessons_effective_record(self, lesson: Any):
+        """The record an lesson's standing is derived from (M-271).
+
+        The held record when one stands; otherwise an
+        empty record - no stage walked, no claim rested
+        on, no date, no owner named - so an unheld
+        lesson derives an honest open standing naming its
+        gaps, never a dressed claim: an absent finding
+        reads as unanswered. An unknown lesson refuses by
+        name through the shipped registry first.
+        """
+        from ..core.retro_lessons import RetroRecord
+        registry = self._retrolessons_registry()
+        registry.lessons().get(lesson)
+        try:
+            return registry.get_record(lesson)
+        except ValueError:
+            return RetroRecord(
+                lesson=lesson, work="unrecorded",
+                date="",
+                disposition="DROPPED",
+                owner="",
+                proof_kind="none",
+                stages=(), claims=())
+
+    def _retrolessons_screen(self):
+        """The retro and lessons screen, in plain words (M-271).
+
+        The shipped lessons first, then the held records
+        told by the pure layer - a held record reads
+        "held as answered" there - then each held
+        report. With no record held, the screen says
+        so plainly: a lesson counts KEPT only on
+        held proof measured in the lesson itself
+        resting on held evidence, and every
+        other lesson ships ROADED or DROPPED with a named owner, in the open.
+        """
+        from ..core.retro_lessons import (
+            format_entries, format_records)
+        registry = self._retrolessons_registry()
+        lines = [format_entries(registry.lessons())]
+        records = registry.list_records()
+        if records:
+            lines.append(format_records(records, registry.lessons()))
+        else:
+            lines.append(
+                "Retro and lessons records: none recorded "
+                "this session - a lesson counts KEPT "
+                "only on held proof measured "
+                "in the lesson itself resting on "
+                "held evidence, and every "
+                "other lesson ships ROADED or DROPPED with a named "
+                "owner, in the open, never silent.")
+        for report in registry.list_reports():
+            lines.append(_rl_report_text(report))
+        return "\n".join(lines)
+    def retrolessons_status(self) -> dict[str, Any]:
+        """The Retro and lessons account, in plain data (M-271).
+
+        The shipped lesson registry's entries and the
+        lesson records and lesson reports held this session as
+        plain records (empty until held), the session
+        book's record (the shipped lesson registry with
+        nothing held - until items are held), the records
+        standing held and still open derived at call time,
+        the index and verdict derived at call time, the
+        lessons and records told in plain words through the
+        pure formatters, and the plain explanation. A
+        session holding no record for a finding derives that
+        finding's open standing. Resolution registers and
+        publishes nothing, runs no test and probes
+        no network: this layer tells only.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        held_records = registry.list_records()
+        book = self.retrolessons_book()
+        index = self.retrolessons_index()
+        return {
+            "records": [_rl_record_dict(r)
+                        for r in held_records],
+            "lessons": [_rl_entry_dict(e)
+                        for e in registry.lessons().entries()],
+            "book": (book if held_records
+                     or registry.list_reports()
+                     or getattr(self, "_retrolessons_held",
+                                None) is not None else None),
+            "retrolessons_book": {
+                "schema": camp_module.RETRO_LESSONS_SCHEMA,
+                "lessons": book["lessons"],
+                "records": book["records"],
+                "reports": book["reports"],
+            },
+            "held": index["index"]["held"],
+            "open": index["index"]["gaps"],
+            "index": index["index"],
+            "verdict": self.retrolessons_verdict()["verdict"],
+            "lessons_text": camp_module.format_entries(
+                registry.lessons()),
+            "records_text": "\n".join(
+                camp_module.format_record(record)
+                for record in held_records),
+            "reports": [_rl_report_dict(d)
+                       for d in registry.list_reports()],
+            "plain_words": camp_module.PLAIN_EXPLANATION,
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+            "usage": RETROLESSONS_USAGE,
+        }
+
+    def get_retrolessons_lesson(self, lesson: Any):
+        """The one lesson entry a lesson name names (M-271).
+
+        The shipped lesson registry answers: a lesson the
+        lesson book does not hold refuses by name, exactly
+        as the pure layer answers. Resolution registers
+        and publishes nothing.
+        """
+        return self._retrolessons_registry().lessons().get(lesson)
+
+    def get_retrolessons_record(self, lesson: Any):
+        """The one record a lesson names (M-271).
+
+        The session's held registry answers: a finding the
+        session holds no record for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._retrolessons_registry().get_record(lesson)
+
+    def retrolessons_standing(self, lesson: Any):
+        """Derive one finding's standing (M-271).
+
+        The standing is derived at call time by the pure
+        layer from the finding's effective record - the held
+        record, or the honest empty record while none
+        stands held: held only on a full legal walk
+        resting on held evidence, with the
+        finding resting on held evidence, otherwise
+        open, naming every gap. Deriving registers and
+        publishes nothing.
+        """
+        from ..core.retro_lessons import derive_standing
+        registry = self._retrolessons_registry()
+        return derive_standing(
+            self._retrolessons_effective_record(lesson),
+            registry.lessons())
+
+    def lessons_for_disposition(self, disposition_word: Any):
+        """The held records carrying one disposition (M-271)."""
+        if disposition_word is None or not str(disposition_word).strip():
+            raise ValueError(
+                "a disposition must be named to list its records")
+        return [r for r in
+                self._retrolessons_registry().list_records()
+                if r.disposition == disposition_word]
+
+
+    def retrolessons_held(self):
+        """The records whose standing stands held (M-271)."""
+        registry = self._retrolessons_registry()
+        return [f"{r.lesson}"
+                for r in registry.list_records()
+                if self.retrolessons_standing(r.lesson).held]
+
+    def retrolessons_index(self) -> dict[str, Any]:
+        """Derive the Retro and lessons index at call time (M-271).
+
+        The index is derived from every held record
+        alone - each held record's derived standing, the
+        held records named and the open records named in
+        its gaps. Deriving registers and publishes nothing,
+        runs no test and probes no network.
+        Returns the derived index record, the rendered
+        records, the screen and the plain explanation.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        records = registry.list_records()
+        standings = []
+        for record in records:
+            standing = self.retrolessons_standing(record.lesson)
+            standings.append({
+                "lesson": record.lesson,
+                **_rl_standing_dict(standing)})
+        index = {
+            "type": "retrolessons_index",
+            "slice": camp_module.RETRO_LESSONS_SLICE,
+            "schema": camp_module.RETRO_LESSONS_SCHEMA,
+            "standings": standings,
+            "held": [f"{s['lesson']}"
+                     for s in standings if s["held"]],
+            "gaps": [f"{s['lesson']}"
+                     for s in standings if not s["held"]],
+            "total": len(standings),
+        }
+        return {
+            "index": index,
+            "index_text": "\n".join(
+                camp_module.format_record(record)
+                for record in records),
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def retrolessons_verdict(self) -> dict[str, Any]:
+        """Derive the Retro and lessons verdict at call time (M-271).
+
+        The verdict is derived from every held record
+        alone: ``held`` when records stand held and every
+        held record's standing stands held on held
+        code evidence, with every finding
+        resting on held evidence, ``open`` while no record stands held or any held
+        record stands short of held - with the held and
+        open records named either way. Deriving registers
+        and publishes nothing. Returns the verdict record,
+        its plain-words telling, the screen and the plain
+        explanation.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        records = registry.list_records()
+        held = self.retrolessons_held()
+        open_keys = [f"{r.lesson}"
+                     for r in records
+                     if f"{r.lesson}" not in held]
+        if records and not open_keys:
+            word = "held"
+            telling = (
+                "Retro and lessons stands held: every recorded "
+                "lesson rests on held evidence "
+                "and stands answered - " + ", ".join(held) + ".")
+        elif not records:
+            word = "open"
+            telling = (
+                "Retro and lessons stands open: no lesson "
+                "is recorded this session - an absent "
+                "lesson reads as unknown, never "
+                "as answered.")
+        else:
+            word = "open"
+            telling = (
+                "Retro and lessons stands open: a lesson "
+                "is held only when it rests on held "
+                "local evidence and stands answered, "
+                "and these lessons "
+                "stand short of held - "
+                + ", ".join(open_keys) + ".")
+        verdict = {
+            "type": "retrolessons_verdict",
+            "slice": camp_module.RETRO_LESSONS_SLICE,
+            "verdict": word,
+            "held": held,
+            "open": open_keys,
+        }
+        return {
+            "verdict": verdict,
+            "verdict_text": telling,
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_retrolessons_record(
+            self, record: Any) -> dict[str, Any]:
+        """Hold one lesson record for the session (M-271).
+
+        The record is held whole by the session registry
+        before it is held: a record naming an unknown
+        lesson, stage or evidence kind refuses by
+        name on this road too, and a refusal holds nothing
+        new and publishes nothing. A held record is
+        published as its ``retrolessons_record``
+        session-news record through the checkpoint road.
+        Returns the held record, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Holding a record runs no test
+        and probes no network: the telling stands on
+        this layer's book, as data.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        held = registry.register_record(record)
+        news = {"type": "retrolessons_record",
+                **_rl_record_dict(held)}
+        self._publish_retrolessons_record(news)
+        return {
+            "record": _rl_record_dict(held),
+            "record_news": news,
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_retrolessons_records(
+            self, records: Any) -> dict[str, Any]:
+        """Hold a set of lesson records for the session (M-271).
+
+        Every record is held by the session registry -
+        the set is validated whole, and against the
+        records already held, before anything is held,
+        so a refusal holds nothing new. Every record is
+        published as its session news, in the order given.
+        Returns the held records, their news records,
+        the count of records held, the screen, and the
+        explanation. Registering runs no test and probes
+        no network.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        validated = registry.register_records(records)
+        news_records = [
+            {"type": "retrolessons_record", **_rl_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_retrolessons_record(news)
+        return {
+            "records": [_rl_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def record_retrolessons_records(
+            self, records: Any) -> dict[str, Any]:
+        """Record a whole set of lesson records (M-271).
+
+        The set is validated whole before anything is
+        held, and remembered whole as the session's book;
+        the same set boarded twice refuses - fingerprinted
+        on its lesson key and schema. Every
+        record is held and published as its session
+        news, in the order given. Returns the held book,
+        its records, their news records, the count, the
+        screen, and the explanation. Recording runs no
+        test and probes no network.
+        """
+        from ..core import retro_lessons as camp_module
+        validated = [_rl_coerce_record(record)
+                     for record in records]
+        for held in validated:
+            held.validate(
+                self._retrolessons_registry().lessons())
+        fingerprint = (
+            tuple(r.lesson for r in validated),
+            camp_module.RETRO_LESSONS_SCHEMA)
+        boarded = getattr(self, "_retrolessons_recorded", None)
+        if boarded is None:
+            boarded = set()
+            self._retrolessons_recorded = boarded
+        if fingerprint in boarded:
+            raise ValueError(
+                "these lesson records are already "
+                "boarded for the session; a set is boarded once")
+        registry = self._retrolessons_registry()
+        registry.register_records(validated)
+        boarded.add(fingerprint)
+        self._retrolessons_held = registry.book()
+        news_records = [
+            {"type": "retrolessons_record", **_rl_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_retrolessons_record(news)
+        return {
+            "book": self._retrolessons_held,
+            "records": [_rl_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def view_retrolessons(
+            self, lesson: Any) -> dict[str, Any]:
+        """Stand one finding's standing on the session book (M-271).
+
+        This is the book's own viewing road: the finding's
+        lesson entry is read from the shipped registry and
+        its standing is derived by the pure layer from the
+        finding's effective record, and published as its
+        ``retrolessons_standing`` session news, with the held
+        record published as its ``retrolessons_record``
+        session news when one stands held. Returns the
+        lesson's entry, its derived standing, the held
+        record when one stands, their news records, the
+        screen rendered after they landed and the plain
+        explanation. HONEST BOUNDARY: viewing tells
+        findings as data alone - it runs no test,
+        probes no network and inflates nothing here.
+        """
+        from ..core import retro_lessons as camp_module
+        entry = self.get_retrolessons_lesson(lesson)
+        standing = self.retrolessons_standing(lesson)
+        try:
+            held = self.get_retrolessons_record(lesson)
+        except ValueError:
+            held = None
+        record_news = None
+        if held is not None:
+            record_news = {"type": "retrolessons_record",
+                           **_rl_record_dict(held)}
+            self._publish_retrolessons_record(record_news)
+        standing_news = {
+            "type": "retrolessons_standing", "lesson": lesson,
+            **_rl_standing_dict(standing)}
+        self._publish_retrolessons_record(standing_news)
+        return {
+            "lesson": _rl_entry_dict(entry),
+            "standing": {"lesson": lesson,
+                         **_rl_standing_dict(standing)},
+            "record": (_rl_record_dict(held)
+                       if held is not None else None),
+            "record_news": standing_news,
+            "held_record_news": record_news,
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def prepare_retrolessons_report(
+            self, book: Any, entry: Any, report: Any,
+            date: Any, kept_count: Any, roaded_count: Any,
+            dropped_count: Any, total_lessons: Any,
+            claims: Any = (),
+            state: Any = "ready",
+            certified: Any = False
+            ) -> dict[str, Any]:
+        """Prepare one lesson report for the session (M-271).
+
+        The report is shaped by the pure layer alone -
+        it stands at state ready by default, may be
+        marked ``shared`` by a human, and a state
+        word outside ready/shared refuses by name;
+        a report is never inflated here, a certification
+        short of every lesson answered refuses there, and
+        no finding is re-audited on this road. A held report
+        is published as its ``retrolessons_verdict``
+        session-news record through the checkpoint road.
+        Returns the held report, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Preparing audits nothing and
+        runs nothing here.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        report = registry.hold_report(book, entry, report,
+                                       date, kept_count,
+                                       roaded_count,
+                                       dropped_count,
+                                       total_lessons,
+                                       claims=claims,
+                                       state=state,
+                                       certified=certified)
+        news = {"type": "retrolessons_verdict",
+                **_rl_report_dict(report)}
+        self._publish_retrolessons_record(news)
+        return {
+            "report": _rl_report_dict(report),
+            "report_news": news,
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+
+    def get_retrolessons_report(self, book: Any):
+        """The one report a book names (M-271).
+
+        The session's held registry answers: a book
+        the session holds no report for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._retrolessons_registry().get_report(book)
+
+
+    def retrolessons_reports(self) -> list:
+        """The lesson reports held for the session (M-271)."""
+        return self._retrolessons_registry().list_reports()
+
+
+    def report_retrolessons(self) -> dict[str, Any]:
+        """Render the session Retro and lessons, as a verdict (M-271).
+
+        The shipped lesson registry and every held
+        record's derived standing are rendered through
+        the pure formatters alone. Rendering registers and
+        publishes nothing, runs no test and probes
+        no network. Returns the book,
+        the lessons, held records and reports as plain
+        records, the derived standings, the rendered
+        lessons and records, the index, the verdict, the
+        screen, and the plain explanation.
+        """
+        from ..core import retro_lessons as camp_module
+        registry = self._retrolessons_registry()
+        book = self.retrolessons_book()
+        standings = []
+        for record in registry.list_records():
+            standing = self.retrolessons_standing(record.lesson)
+            standings.append({
+                "lesson": record.lesson,
+                **_rl_standing_dict(standing)})
+        return {
+            "book": book,
+            "lessons": [_rl_entry_dict(e)
+                        for e in registry.lessons().entries()],
+            "records": [_rl_record_dict(r)
+                        for r in registry.list_records()],
+            "reports": [_rl_report_dict(d)
+                       for d in registry.list_reports()],
+            "standings": standings,
+            "index": self.retrolessons_index()["index"],
+            "verdict": self.retrolessons_verdict()["verdict"],
+            "lessons_text": camp_module.format_entries(
+                registry.lessons()),
+            "records_text": "\n".join(
+                camp_module.format_record(
+                    self._retrolessons_effective_record(r.lesson))
+                for r in registry.list_records()),
+            "screen": self._retrolessons_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def _publish_retrolessons_record(
+            self, record: dict[str, Any]) -> None:
+        """Publish one lesson record as session news (M-271).
+
+        The agent layer's ``retrolessons_record``,
+        ``retrolessons_standing`` and
+        ``retrolessons_verdict`` records are journaled
+        through the same checkpoint road every sibling
+        bridge uses, when a session is granted. Each
+        record is announced at most once per telling: a
+        record under its lesson, its run, its date, its
+        disposition, its owner, its proof kind, its
+        walked stages and its claims, a standing under
+        its lesson, its held word, its stage, its grade
+        and its gaps, and a report under its book, its
+        entry, its report and its state, so a standing
+        grown by a newly held record announces again
+        as the new figure it is.
+        A foreign record type is never published on
+        this road.
+        """
+        if record.get("type") == "retrolessons_record":
+            target = ("retrolessons_record",
+                      record.get("lesson"),
+                      record.get("run"),
+                      record.get("date"),
+                      record.get("disposition"),
+                      record.get("owner"),
+                      record.get("proof_kind"),
+                      tuple(record.get("stages", [])),
+                      tuple(record.get("claims", [])))
+        elif record.get("type") == "retrolessons_standing":
+            target = ("retrolessons_standing",
+                      record.get("lesson"),
+                      record.get("held"),
+                      record.get("stage"),
+                      record.get("grade"),
+                      tuple(record.get("gaps", [])))
+        elif record.get("type") == "retrolessons_verdict":
+            target = ("retrolessons_verdict",
+                      record.get("book"),
+                      record.get("entry"),
+                      record.get("report"),
+                      record.get("state"))
+        else:
+            return
+        announced = getattr(self, "_retrolessons_announced", None)
+        if announced is None:
+            announced = set()
+            self._retrolessons_announced = announced
+        if target in announced:
+            return
+        announced.add(target)
+        if self._session_store and self.session_id:
+            self._checkpoint(record)
+    def _finalreport_registry(self):
+        """The held truth-proof registry (M-272).
+
+        The registry lives in the agent layer alone - it
+        is session state, not a stored setting - and holds
+        the shipped section registry beside the session's
+        section records and section reports one by one. It
+        is created on first use, so an agent whose
+        ``__init__`` never ran still holds exactly one.
+        The attribute is named ``_finalreport_store``, never
+        the method's own name (the M-108 resolution).
+        """
+        registry = getattr(self, "_finalreport_store", None)
+        if registry is None:
+            registry = FinalReportRegistry()
+            self._finalreport_store = registry
+        return registry
+
+    def finalreport_sections(self):
+        """The shipped section registry, as data (M-272).
+
+        One entry per section of the road - F-01..F-12, the twelve doctrine by subject sections - held as registry entries, each naming its doctrine, its subject and its listed standing. Resolution registers and publishes
+        nothing, runs no test and probes no
+        network.
+        """
+        return self._finalreport_registry().sections()
+
+    def finalreport_book(self):
+        """The session's Final report book, as data (M-272).
+
+        The held registry's book when the session holds
+        records or reports one by one - otherwise the book
+        boarded whole through
+        :meth:`record_finalreport_records`, or the shipped
+        section registry with nothing held until a record
+        or report is held. Resolution registers and
+        publishes nothing.
+        """
+        registry = self._finalreport_registry()
+        if registry.list_records() or registry.list_reports():
+            held = getattr(self, "_finalreport_held", None)
+            book = registry.book()
+            if held is not None and (
+                    [r["section"] for r in held["records"]]
+                    == [r["section"] for r in book["records"]]):
+                return held
+            return book
+        book = getattr(self, "_finalreport_held", None)
+        if book is None:
+            return registry.book()
+        return book
+
+    def _finalreport_effective_record(self, section: Any):
+        """The record an section's standing is derived from (M-272).
+
+        The held record when one stands; otherwise an
+        empty record - no stage walked, no claim rested
+        on, no date, no owner named - so an unheld
+        section derives an honest open standing naming its
+        gaps, never a dressed claim: an absent finding
+        reads as unanswered. An unknown section refuses by
+        name through the shipped registry first.
+        """
+        from ..core.final_report import FinalReportRecord
+        registry = self._finalreport_registry()
+        registry.sections().get(section)
+        try:
+            return registry.get_record(section)
+        except ValueError:
+            return FinalReportRecord(
+                section=section, work="unrecorded",
+                date="",
+                disposition="NOT_PROVEN",
+                owner="",
+                proof_kind="none",
+                stages=(), claims=())
+
+    def _finalreport_screen(self):
+        """The final report screen, in plain words (M-272).
+
+        The shipped sections first, then the held records
+        told by the pure layer - a held record reads
+        "held as answered" there - then each held
+        report. With no record held, the screen says
+        so plainly: a section counts PROVEN only on
+        held proof measured in the section itself
+        resting on held evidence, and every
+        other section ships PARTIAL or NOT PROVEN with a named owner, in the open.
+        """
+        from ..core.final_report import (
+            format_entries, format_records)
+        registry = self._finalreport_registry()
+        lines = [format_entries(registry.sections())]
+        records = registry.list_records()
+        if records:
+            lines.append(format_records(records, registry.sections()))
+        else:
+            lines.append(
+                "Final report records: none recorded "
+                "this session - a section counts PROVEN "
+                "only on held proof measured "
+                "in the section itself resting on "
+                "held evidence, and every "
+                "other section ships PARTIAL or NOT PROVEN with a named "
+                "owner, in the open, never silent.")
+        for report in registry.list_reports():
+            lines.append(_fr_report_text(report))
+        return "\n".join(lines)
+    def finalreport_status(self) -> dict[str, Any]:
+        """The Final report account, in plain data (M-272).
+
+        The shipped section registry's entries and the
+        section records and section reports held this session as
+        plain records (empty until held), the session
+        book's record (the shipped section registry with
+        nothing held - until items are held), the records
+        standing held and still open derived at call time,
+        the index and verdict derived at call time, the
+        sections and records told in plain words through the
+        pure formatters, and the plain explanation. A
+        session holding no record for a finding derives that
+        finding's open standing. Resolution registers and
+        publishes nothing, runs no test and probes
+        no network: this layer tells only.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        held_records = registry.list_records()
+        book = self.finalreport_book()
+        index = self.finalreport_index()
+        return {
+            "records": [_fr_record_dict(r)
+                        for r in held_records],
+            "sections": [_fr_entry_dict(e)
+                        for e in registry.sections().entries()],
+            "book": (book if held_records
+                     or registry.list_reports()
+                     or getattr(self, "_finalreport_held",
+                                None) is not None else None),
+            "finalreport_book": {
+                "schema": camp_module.FINAL_REPORT_SCHEMA,
+                "sections": book["sections"],
+                "records": book["records"],
+                "reports": book["reports"],
+            },
+            "held": index["index"]["held"],
+            "open": index["index"]["gaps"],
+            "index": index["index"],
+            "verdict": self.finalreport_verdict()["verdict"],
+            "sections_text": camp_module.format_entries(
+                registry.sections()),
+            "records_text": "\n".join(
+                camp_module.format_record(record)
+                for record in held_records),
+            "reports": [_fr_report_dict(d)
+                       for d in registry.list_reports()],
+            "plain_words": camp_module.PLAIN_EXPLANATION,
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+            "usage": FINALREPORT_USAGE,
+        }
+
+    def get_finalreport_section(self, section: Any):
+        """The one section entry a section name names (M-272).
+
+        The shipped section registry answers: a section the
+        section book does not hold refuses by name, exactly
+        as the pure layer answers. Resolution registers
+        and publishes nothing.
+        """
+        return self._finalreport_registry().sections().get(section)
+
+    def get_finalreport_record(self, section: Any):
+        """The one record a section names (M-272).
+
+        The session's held registry answers: a finding the
+        session holds no record for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._finalreport_registry().get_record(section)
+
+    def finalreport_standing(self, section: Any):
+        """Derive one finding's standing (M-272).
+
+        The standing is derived at call time by the pure
+        layer from the finding's effective record - the held
+        record, or the honest empty record while none
+        stands held: held only on a full legal walk
+        resting on held evidence, with the
+        finding resting on held evidence, otherwise
+        open, naming every gap. Deriving registers and
+        publishes nothing.
+        """
+        from ..core.final_report import derive_standing
+        registry = self._finalreport_registry()
+        return derive_standing(
+            self._finalreport_effective_record(section),
+            registry.sections())
+
+    def report_sections_for_disposition(self, disposition_word: Any):
+        """The held records carrying one disposition (M-272)."""
+        if disposition_word is None or not str(disposition_word).strip():
+            raise ValueError(
+                "a disposition must be named to list its records")
+        return [r for r in
+                self._finalreport_registry().list_records()
+                if r.disposition == disposition_word]
+
+
+    def finalreport_held(self):
+        """The records whose standing stands held (M-272)."""
+        registry = self._finalreport_registry()
+        return [f"{r.section}"
+                for r in registry.list_records()
+                if self.finalreport_standing(r.section).held]
+
+    def finalreport_index(self) -> dict[str, Any]:
+        """Derive the Final report index at call time (M-272).
+
+        The index is derived from every held record
+        alone - each held record's derived standing, the
+        held records named and the open records named in
+        its gaps. Deriving registers and publishes nothing,
+        runs no test and probes no network.
+        Returns the derived index record, the rendered
+        records, the screen and the plain explanation.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        records = registry.list_records()
+        standings = []
+        for record in records:
+            standing = self.finalreport_standing(record.section)
+            standings.append({
+                "section": record.section,
+                **_fr_standing_dict(standing)})
+        index = {
+            "type": "finalreport_index",
+            "slice": camp_module.FINAL_REPORT_SLICE,
+            "schema": camp_module.FINAL_REPORT_SCHEMA,
+            "standings": standings,
+            "held": [f"{s['section']}"
+                     for s in standings if s["held"]],
+            "gaps": [f"{s['section']}"
+                     for s in standings if not s["held"]],
+            "total": len(standings),
+        }
+        return {
+            "index": index,
+            "index_text": "\n".join(
+                camp_module.format_record(record)
+                for record in records),
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def finalreport_verdict(self) -> dict[str, Any]:
+        """Derive the Final report verdict at call time (M-272).
+
+        The verdict is derived from every held record
+        alone: ``held`` when records stand held and every
+        held record's standing stands held on held
+        code evidence, with every finding
+        resting on held evidence, ``open`` while no record stands held or any held
+        record stands short of held - with the held and
+        open records named either way. Deriving registers
+        and publishes nothing. Returns the verdict record,
+        its plain-words telling, the screen and the plain
+        explanation.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        records = registry.list_records()
+        held = self.finalreport_held()
+        open_keys = [f"{r.section}"
+                     for r in records
+                     if f"{r.section}" not in held]
+        if records and not open_keys:
+            word = "held"
+            telling = (
+                "Final report stands held: every recorded "
+                "section rests on held evidence "
+                "and stands answered - " + ", ".join(held) + ".")
+        elif not records:
+            word = "open"
+            telling = (
+                "Final report stands open: no section "
+                "is recorded this session - an absent "
+                "section reads as unknown, never "
+                "as answered.")
+        else:
+            word = "open"
+            telling = (
+                "Final report stands open: a section "
+                "is held only when it rests on held "
+                "local evidence and stands answered, "
+                "and these sections "
+                "stand short of held - "
+                + ", ".join(open_keys) + ".")
+        verdict = {
+            "type": "finalreport_verdict",
+            "slice": camp_module.FINAL_REPORT_SLICE,
+            "verdict": word,
+            "held": held,
+            "open": open_keys,
+        }
+        return {
+            "verdict": verdict,
+            "verdict_text": telling,
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_finalreport_record(
+            self, record: Any) -> dict[str, Any]:
+        """Hold one section record for the session (M-272).
+
+        The record is held whole by the session registry
+        before it is held: a record naming an unknown
+        section, stage or evidence kind refuses by
+        name on this road too, and a refusal holds nothing
+        new and publishes nothing. A held record is
+        published as its ``finalreport_record``
+        session-news record through the checkpoint road.
+        Returns the held record, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Holding a record runs no test
+        and probes no network: the telling stands on
+        this layer's book, as data.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        held = registry.register_record(record)
+        news = {"type": "finalreport_record",
+                **_fr_record_dict(held)}
+        self._publish_finalreport_record(news)
+        return {
+            "record": _fr_record_dict(held),
+            "record_news": news,
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def register_finalreport_records(
+            self, records: Any) -> dict[str, Any]:
+        """Hold a set of section records for the session (M-272).
+
+        Every record is held by the session registry -
+        the set is validated whole, and against the
+        records already held, before anything is held,
+        so a refusal holds nothing new. Every record is
+        published as its session news, in the order given.
+        Returns the held records, their news records,
+        the count of records held, the screen, and the
+        explanation. Registering runs no test and probes
+        no network.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        validated = registry.register_records(records)
+        news_records = [
+            {"type": "finalreport_record", **_fr_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_finalreport_record(news)
+        return {
+            "records": [_fr_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def record_finalreport_records(
+            self, records: Any) -> dict[str, Any]:
+        """Record a whole set of section records (M-272).
+
+        The set is validated whole before anything is
+        held, and remembered whole as the session's book;
+        the same set boarded twice refuses - fingerprinted
+        on its section key and schema. Every
+        record is held and published as its session
+        news, in the order given. Returns the held book,
+        its records, their news records, the count, the
+        screen, and the explanation. Recording runs no
+        test and probes no network.
+        """
+        from ..core import final_report as camp_module
+        validated = [_fr_coerce_record(record)
+                     for record in records]
+        for held in validated:
+            held.validate(
+                self._finalreport_registry().sections())
+        fingerprint = (
+            tuple(r.section for r in validated),
+            camp_module.FINAL_REPORT_SCHEMA)
+        boarded = getattr(self, "_finalreport_recorded", None)
+        if boarded is None:
+            boarded = set()
+            self._finalreport_recorded = boarded
+        if fingerprint in boarded:
+            raise ValueError(
+                "these section records are already "
+                "boarded for the session; a set is boarded once")
+        registry = self._finalreport_registry()
+        registry.register_records(validated)
+        boarded.add(fingerprint)
+        self._finalreport_held = registry.book()
+        news_records = [
+            {"type": "finalreport_record", **_fr_record_dict(r)}
+            for r in validated]
+        for news in news_records:
+            self._publish_finalreport_record(news)
+        return {
+            "book": self._finalreport_held,
+            "records": [_fr_record_dict(r) for r in validated],
+            "records_news": news_records,
+            "count": len(validated),
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def view_finalreport(
+            self, section: Any) -> dict[str, Any]:
+        """Stand one finding's standing on the session book (M-272).
+
+        This is the book's own viewing road: the finding's
+        section entry is read from the shipped registry and
+        its standing is derived by the pure layer from the
+        finding's effective record, and published as its
+        ``finalreport_standing`` session news, with the held
+        record published as its ``finalreport_record``
+        session news when one stands held. Returns the
+        section's entry, its derived standing, the held
+        record when one stands, their news records, the
+        screen rendered after they landed and the plain
+        explanation. HONEST BOUNDARY: viewing tells
+        findings as data alone - it runs no test,
+        probes no network and inflates nothing here.
+        """
+        from ..core import final_report as camp_module
+        entry = self.get_finalreport_section(section)
+        standing = self.finalreport_standing(section)
+        try:
+            held = self.get_finalreport_record(section)
+        except ValueError:
+            held = None
+        record_news = None
+        if held is not None:
+            record_news = {"type": "finalreport_record",
+                           **_fr_record_dict(held)}
+            self._publish_finalreport_record(record_news)
+        standing_news = {
+            "type": "finalreport_standing", "section": section,
+            **_fr_standing_dict(standing)}
+        self._publish_finalreport_record(standing_news)
+        return {
+            "section": _fr_entry_dict(entry),
+            "standing": {"section": section,
+                         **_fr_standing_dict(standing)},
+            "record": (_fr_record_dict(held)
+                       if held is not None else None),
+            "record_news": standing_news,
+            "held_record_news": record_news,
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def prepare_finalreport_report(
+            self, book: Any, entry: Any, report: Any,
+            date: Any, proven_count: Any, partial_count: Any,
+            not_proven_count: Any, total_sections: Any,
+            claims: Any = (),
+            state: Any = "ready",
+            certified: Any = False
+            ) -> dict[str, Any]:
+        """Prepare one section report for the session (M-272).
+
+        The report is shaped by the pure layer alone -
+        it stands at state ready by default, may be
+        marked ``shared`` by a human, and a state
+        word outside ready/shared refuses by name;
+        a report is never inflated here, a certification
+        short of every section answered refuses there, and
+        no finding is re-reported on this road. A held report
+        is published as its ``finalreport_verdict``
+        session-news record through the checkpoint road.
+        Returns the held report, its news record, the
+        screen rendered after it landed, and the plain
+        explanation. Preparing reports nothing and
+        runs nothing here.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        report = registry.hold_report(book, entry, report,
+                                       date, proven_count,
+                                       partial_count,
+                                       not_proven_count,
+                                       total_sections,
+                                       claims=claims,
+                                       state=state,
+                                       certified=certified)
+        news = {"type": "finalreport_verdict",
+                **_fr_report_dict(report)}
+        self._publish_finalreport_record(news)
+        return {
+            "report": _fr_report_dict(report),
+            "report_news": news,
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+
+    def get_finalreport_report(self, book: Any):
+        """The one report a book names (M-272).
+
+        The session's held registry answers: a book
+        the session holds no report for refuses by name,
+        exactly as the held registry answers. Resolution
+        registers and publishes nothing.
+        """
+        return self._finalreport_registry().get_report(book)
+
+
+    def finalreport_reports(self) -> list:
+        """The section reports held for the session (M-272)."""
+        return self._finalreport_registry().list_reports()
+
+
+    def report_finalreport(self) -> dict[str, Any]:
+        """Render the session Final report, as a verdict (M-272).
+
+        The shipped section registry and every held
+        record's derived standing are rendered through
+        the pure formatters alone. Rendering registers and
+        publishes nothing, runs no test and probes
+        no network. Returns the book,
+        the sections, held records and reports as plain
+        records, the derived standings, the rendered
+        sections and records, the index, the verdict, the
+        screen, and the plain explanation.
+        """
+        from ..core import final_report as camp_module
+        registry = self._finalreport_registry()
+        book = self.finalreport_book()
+        standings = []
+        for record in registry.list_records():
+            standing = self.finalreport_standing(record.section)
+            standings.append({
+                "section": record.section,
+                **_fr_standing_dict(standing)})
+        return {
+            "book": book,
+            "sections": [_fr_entry_dict(e)
+                        for e in registry.sections().entries()],
+            "records": [_fr_record_dict(r)
+                        for r in registry.list_records()],
+            "reports": [_fr_report_dict(d)
+                       for d in registry.list_reports()],
+            "standings": standings,
+            "index": self.finalreport_index()["index"],
+            "verdict": self.finalreport_verdict()["verdict"],
+            "sections_text": camp_module.format_entries(
+                registry.sections()),
+            "records_text": "\n".join(
+                camp_module.format_record(
+                    self._finalreport_effective_record(r.section))
+                for r in registry.list_records()),
+            "screen": self._finalreport_screen(),
+            "explanation": camp_module.PLAIN_EXPLANATION,
+        }
+
+    def _publish_finalreport_record(
+            self, record: dict[str, Any]) -> None:
+        """Publish one section record as session news (M-272).
+
+        The agent layer's ``finalreport_record``,
+        ``finalreport_standing`` and
+        ``finalreport_verdict`` records are journaled
+        through the same checkpoint road every sibling
+        bridge uses, when a session is granted. Each
+        record is announced at most once per telling: a
+        record under its section, its run, its date, its
+        disposition, its owner, its proof kind, its
+        walked stages and its claims, a standing under
+        its section, its held word, its stage, its grade
+        and its gaps, and a report under its book, its
+        entry, its report and its state, so a standing
+        grown by a newly held record announces again
+        as the new figure it is.
+        A foreign record type is never published on
+        this road.
+        """
+        if record.get("type") == "finalreport_record":
+            target = ("finalreport_record",
+                      record.get("section"),
+                      record.get("run"),
+                      record.get("date"),
+                      record.get("disposition"),
+                      record.get("owner"),
+                      record.get("proof_kind"),
+                      tuple(record.get("stages", [])),
+                      tuple(record.get("claims", [])))
+        elif record.get("type") == "finalreport_standing":
+            target = ("finalreport_standing",
+                      record.get("section"),
+                      record.get("held"),
+                      record.get("stage"),
+                      record.get("grade"),
+                      tuple(record.get("gaps", [])))
+        elif record.get("type") == "finalreport_verdict":
+            target = ("finalreport_verdict",
+                      record.get("book"),
+                      record.get("entry"),
+                      record.get("report"),
+                      record.get("state"))
+        else:
+            return
+        announced = getattr(self, "_finalreport_announced", None)
+        if announced is None:
+            announced = set()
+            self._finalreport_announced = announced
         if target in announced:
             return
         announced.add(target)
