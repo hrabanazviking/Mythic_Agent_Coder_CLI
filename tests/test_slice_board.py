@@ -354,12 +354,12 @@ def test_card_from_roadmap_slice_derives_its_column():
     banked = card_from_roadmap_slice(by_id["M-171"], position=1)
     assert banked.column == "banked"
     assert banked.title == "The TUI redesign charter"
-    queued = card_from_roadmap_slice(
-        by_id["M-269"], position=3, column="queued")
-    assert queued.column == "queued"
+    last = card_from_roadmap_slice(
+        by_id["M-272"], position=3, column="banked")
+    assert last.column == "banked"
     with pytest.raises(ValueError):
-        card_from_roadmap_slice(by_id["M-269"], position=3,
-                                column="banked")
+        card_from_roadmap_slice(by_id["M-272"], position=3,
+                                column="queued")
     ghost = SimpleNamespace(
         id="M-190", part=8, title="A ghost slice",
         summary="a slice the road does not know.", status="building")
@@ -546,7 +546,7 @@ def test_board_laws_one_card_per_slice_and_actions_in_order():
     assert board.effective_card("M-190").column == "building"
     assert board.action_for("act-open").kind == "advance"
     with pytest.raises(KeyError):
-        board.card_for("M-269")
+        board.card_for("M-272")
     with pytest.raises(KeyError):
         board.action_for("act-nope")
     assert total_cards(board) == 3
@@ -590,7 +590,7 @@ def test_registry_holds_cards_and_actions_one_by_one():
             slice_id="M-192"))
     assert [a.action_id for a in registry.list_actions()] == ["act-1"]
     with pytest.raises(KeyError):
-        registry.get_card("M-269")
+        registry.get_card("M-272")
 
 
 def test_registry_register_board_and_refusals():
@@ -1312,19 +1312,19 @@ class TestSliceBoardAgentHolding:
             self, agent):
         roadmap = load_roadmap()
         by_id = {item.id: item for item in roadmap.slices}
-        card = card_from_roadmap_slice(by_id["M-269"], position=1)
-        assert card.column == "queued"
-        assert card.title == "Version and release shaping"
+        card = card_from_roadmap_slice(by_id["M-272"], position=1)
+        assert card.column == "banked"
+        assert card.title == "Final report to Volmarr"
         with pytest.raises(ValueError):
             card_from_roadmap_slice(
-                by_id["M-269"], position=1, column="banked")
+                by_id["M-272"], position=1, column="queued")
         outcome = agent.register_slice_board_card(card)
-        assert outcome["card"]["column"] == "queued"
+        assert outcome["card"]["column"] == "banked"
         banked = card_from_roadmap_slice(by_id["M-171"], position=2)
         assert banked.column == "banked"
         agent.register_slice_board_card(banked)
         assert [c.slice_id for c in agent.slice_board_cards_in_column(
-            "banked")] == ["M-171"]
+            "banked")] == ["M-272", "M-171"]
 
     def test_register_action_is_judged_against_its_board(
             self, agent, tmp_path):
@@ -1476,15 +1476,15 @@ class TestSliceBoardAgentHolding:
         before = {item.id: item.status
                   for item in load_roadmap().slices}
         agent.register_slice_board_card(_card(
-            slice_id="M-269", title="Version and release shaping"))
+            slice_id="M-272", title="Final report to Volmarr"))
         agent.apply_slice_board_action(
-            "strike", slice_id="M-269",
+            "strike", slice_id="M-272",
             detail="struck by hand for the tests.")
-        assert agent.get_slice_board_card("M-269").struck is True
+        assert agent.get_slice_board_card("M-272").struck is True
         after = {item.id: item.status
                  for item in load_roadmap().slices}
         assert after == before
-        assert after["M-269"] == "queued"
+        assert after["M-272"] == "done"
 
 
 class TestSliceBoardTerminalSurface:

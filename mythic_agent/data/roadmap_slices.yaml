@@ -1634,22 +1634,22 @@ slices:
   part: 11
   title: Version and release shaping
   summary: the release cut on `development` per house discipline, tagged, with the evidence index.
-  status: queued
+  status: done
 - id: M-270
   part: 11
   title: The roadmap's own audit
   summary: every slice marked DONE with evidence, PARTIAL with its road, or NOT PROVEN with its reason
     — in this file's closing twin.
-  status: queued
+  status: done
 - id: M-271
   part: 11
   title: Retro and lessons
   summary: the campaign retrospective written into the Self-Improving ledger; patterns worth keeping named
     as skills.
-  status: queued
+  status: done
 - id: M-272
   part: 11
   title: Final report to Volmarr
   summary: plain language first — what the coder can now do, where it beats the field, where it does not
     yet — with the evidence index. ---
-  status: queued
+  status: done
