@@ -158,3 +158,16 @@ Default branch `development` at [`2d2da96a8cb2`](https://github.com/hrabanazviki
 6. mythic_agent/context/groups.py group_protocol_messages: validate tool-call identifier uniqueness inside a round before forming a pending set, preventing duplicate IDs collapsing into one expected response; test unique and duplicate synthetic IDs.
 7. mythic_agent/context/groups.py truncate_groups: make included/excluded group identifiers and costs optionally inspectable without returning raw content, giving users visibility into whole-group truncation decisions; exercise a mock budget that skips an oversized recent group but keeps an older compact one.
 8. mythic_agent/context/groups.py MessageGroup: define stable group ownership or defensive copy semantics before later compilers mutate nested message parts, avoiding surprising edits to the original conversation object; check selection followed by a caller annotation on a synthetic multipart message.
+
+## 2026-12-28
+
+Default branch `development` at [`c9297d31429e`](https://github.com/hrabanazviking/Mythic_Agent_Coder_CLI/tree/c9297d31429e57df54e49bf3dd81b9cb18164dce); active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: code/static analysis.
+
+1. mythic_agent/context/groups.py truncate_groups: validate that a caller-provided estimator returns nonnegative integral token counts, preventing a negative-cost group from expanding the remaining budget; inject synthetic negative, fractional and valid estimates.
+2. mythic_agent/context/groups.py group_protocol_messages: classify unknown or absent roles as malformed protocol rather than an ordinary solo group; test a missing role, an invalid role and known historical role.
+3. mythic_agent/context/groups.py truncate_groups: define duplicate group object identity behavior before position map construction (same object in twice currently maps to last index), rejecting or explicitly copying duplicates; test repeated group references versus distinct equal-value groups.
+4. mythic_agent/context/groups.py MessageGroup: add an optional stable original message span in provenance independent of group ordinal names, permitting a truncated receipt to associate with source positions; verify groups around tool rounds keep correct spans.
+
+Limitations: Read-only pinned source and cumulative proposal comparison; proposals only; no tests run.
