@@ -171,3 +171,22 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: code/static a
 4. mythic_agent/context/groups.py MessageGroup: add an optional stable original message span in provenance independent of group ordinal names, permitting a truncated receipt to associate with source positions; verify groups around tool rounds keep correct spans.
 
 Limitations: Read-only pinned source and cumulative proposal comparison; proposals only; no tests run.
+
+## 2026-12-29
+
+Default branch `development` at [`40ace30b0ffc`](https://github.com/hrabanazviking/Mythic_Agent_Coder_CLI/tree/40ace30b0ffc79cab0ba7d4a479cc2681f14664e); active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Code: mythic_agent/context/deps.py, budget.py; dedup against ledger.
+
+1. mythic_agent/context/deps.py extract_imports: retain relative-import level and source module identity so package-local imports are resolved correctly; fixture from . import sibling and from ..pkg import item.
+2. mythic_agent/context/deps.py build_import_graph: stop directory traversal once the global source cap is reached, rather than repeatedly visiting remaining directories and repeating warnings; test a miniature multi-directory tree with a low cap.
+3. mythic_agent/context/deps.py build_import_graph: enforce the byte limit before reading full file content using a bounded reader, preserving intended peak memory; use a synthetic oversized Python file and a small valid one.
+4. mythic_agent/context/deps.py select_related: preserve hop distance and direction in distinct relation metadata instead of labeling every indirect neighbor imported-by; test a three-module transitive graph.
+5. mythic_agent/context/deps.py related_modules: stop traversal when frontier becomes empty, preserving result under arbitrarily large depth requests without unnecessary loops; use a tiny disconnected graph.
+6. mythic_agent/context/deps.py build_import_graph: detect competing module keys from package and module forms rather than overwriting silently, exposing ambiguity in diagnostics; test a synthetic same-key module/package tree.
+7. mythic_agent/context/deps.py DependencyFilesSource.collect: use the same approved snapshot and recheck actual selected bytes/cost at block assembly instead of a second uncontrolled read, preventing changed files from breaking budget; simulate edit between selection and collection.
+8. mythic_agent/context/budget.py BudgetPlanner.allocate: validate finite numeric shares and integral total before normalizing, returning clear ValueError for invalid data; test NaN, infinity, fractional and integer totals.
+9. mythic_agent/context/budget.py TokenEstimator.count: expose a per-estimate fallback reason when a configured tokenizer rejects an individual text, so callers can distinguish exact tokenization from heuristic count; stub an encoding failure.
+10. mythic_agent/context/budget.py truncate_text: document and test output behavior with non-space whitespace boundaries such as tabs and newlines, preserving line readability where a token cut lands inside prose; compare conventional spaces and multiline input.
+
+Limitations: Static source review only; no tests executed or code changed.
