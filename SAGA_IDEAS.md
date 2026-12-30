@@ -190,3 +190,44 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Code: mythic_
 10. mythic_agent/context/budget.py truncate_text: document and test output behavior with non-space whitespace boundaries such as tabs and newlines, preserving line readability where a token cut lands inside prose; compare conventional spaces and multiline input.
 
 Limitations: Static source review only; no tests executed or code changed.
+
+
+## 2026-12-30
+
+Default branch `development` at [`f4a368119186`](https://github.com/hrabanazviking/Mythic_Agent_Coder_CLI/tree/f4a36811918670a33954d52d4764c0393e675407); public, active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Pinned static review: mythic_agent/tools/code_index.py, mythic_agent/ui/markdown.py, mythic_agent/ui/shortcuts.py; cumulative SAGA_IDEAS.md reviewed.
+
+1. **mythic_agent/tools/code_index.py _SymbolVisitor.visit_FunctionDef** — Track scope kinds so nested functions are classified as functions rather than class methods merely because scope is nonempty.
+   - Payoff: Symbol search exposes correct definition kinds.
+   - Check: Fixture nested function in ordinary function and method within class.
+2. **mythic_agent/tools/code_index.py SymbolIndex.index_file** — Use an observed content fingerprint or high-resolution stat tuple and verify it after reading before publishing a cache entry.
+   - Payoff: Same-timestamp replacements and reads during edits cannot silently retain stale symbols.
+   - Check: Synthetic edit preserving mtime plus simulated read race.
+3. **mythic_agent/tools/code_index.py SymbolIndex.index_file** — Return detached or immutable symbol records instead of the cached list itself.
+   - Payoff: Client mutation cannot corrupt later queries.
+   - Check: Change a returned list or symbol and query again.
+4. **mythic_agent/tools/code_index.py SymbolIndex.find_definition** — Add canonical path tie-break after definition kind and line number.
+   - Payoff: Result is reproducible across directory enumeration order.
+   - Check: Two files containing same name at same line, reverse traversal.
+5. **mythic_agent/tools/code_index.py SymbolIndex.index_file** — Represent syntax failure, inaccessible file and genuinely empty source as different diagnostics.
+   - Payoff: Empty result is no longer ambiguous for agents navigating incomplete workspace.
+   - Check: Fixtures empty module, syntax error, missing file.
+6. **mythic_agent/tools/code_index.py SymbolIndex.index_workspace** — Provide explicit generated-directory exclusions and a file-count/byte budget with coverage receipt.
+   - Payoff: Large workspaces can be searched without unbounded traversal.
+   - Check: Mock tree with virtual environment, valid source and cap exhaustion.
+7. **mythic_agent/ui/markdown.py render_markdown** — Track fence opening delimiter length and close only on matching fence boundary.
+   - Payoff: Literal triple-backtick fragments inside longer code fences remain visible.
+   - Check: Fixture four-backtick fenced code containing three backticks.
+8. **mythic_agent/ui/markdown.py _render_inline** — Handle image syntax before generic link syntax to preserve fallback alt labeling.
+   - Payoff: Text fallback shows image label rather than stray punctuation.
+   - Check: Snapshot a simple image and regular hyperlink.
+9. **mythic_agent/ui/markdown.py _render_block_line** — Preserve ordered-list numbering instead of collapsing numeric ordering to identical bullets.
+   - Payoff: Procedural instructions remain distinguishable in terminal fallback.
+   - Check: Render numbered steps beginning at 3 with nested list.
+10. **mythic_agent/ui/shortcuts.py effective_shortcuts** — Validate overrides as supported key strings and detect collisions between relevant actions.
+   - Payoff: Incorrect config produces a diagnostic rather than an unusable binding.
+   - Check: Synthetic conflicting and non-string overrides plus valid custom key.
+
+Coverage note: Static sample only; no tests executed or source changed.
+
