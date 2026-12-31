@@ -231,3 +231,43 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Pinned static
 
 Coverage note: Static sample only; no tests executed or source changed.
 
+
+
+## 2026-12-31
+
+Default branch `development` at [`f0a021b3fdbc`](https://github.com/hrabanazviking/Mythic_Agent_Coder_CLI/tree/f0a021b3fdbc0d88008b7cf176081c93207e9a7a); public, active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: bounded pinned-source sample and cumulative idea-ledger comparison. No execution.
+
+1. **mythic_agent/context/compiler.py ContextCompiler.add_source** — Validate duplicate source names with an explicit registration policy
+   - Payoff: Makes diagnostics and source receipts unambiguous
+   - Check: Register two fake sources with same name
+2. **mythic_agent/context/compiler.py ContextCompiler.compile** — Check cancellation while iterating a source rather than after fully materializing its iterable
+   - Payoff: Long-producing source can respond to cancellation promptly
+   - Check: Fake generator stops after cancel event
+3. **mythic_agent/context/compiler.py _fit** — Distinguish mandatory block too large from ordinary budget exclusion in a typed result
+   - Payoff: Caller can negotiate mandatory context without assuming complete protocol
+   - Check: Fixture nontrimmable mandatory block exceeding ceiling
+4. **mythic_agent/context/compiler.py CachedSource.collect** — Timestamp cache entry after successful completed collection
+   - Payoff: Slow generation does not prematurely consume its TTL
+   - Check: Fake clock and slow source
+5. **mythic_agent/context/compiler.py CachedSource.collect** — Bound cache cardinality and prune expired keys during access
+   - Payoff: Repeated queries cannot indefinitely retain old results
+   - Check: Fixture many fake queries and advancing clock
+6. **mythic_agent/context/compiler.py CachedSource.invalidate** — Track invalidation generation so in-flight collection cannot repopulate a just-cleared cache
+   - Payoff: Ensures requested refresh survives concurrent work
+   - Check: Block fake collector, invalidate, release collector
+7. **mythic_agent/context/compiler.py CachedSource.collect** — Copy cached blocks and nested provenance before caller compilation mutates them
+   - Payoff: Later compilation sees original source records and budget-independent content
+   - Check: Compile same cached source with different caps
+8. **mythic_agent/context/compiler.py CachedSource.__init__** — Require finite nonnegative TTL
+   - Payoff: Invalid infinite or NaN settings produce clear diagnostics
+   - Check: Table-test NaN, infinity, -1, 0, 1
+9. **mythic_agent/context/compiler.py format_compiled** — Account for rendering header tokens in a final serialized-context budget receipt
+   - Payoff: Reported budget reflects actual prompt overhead
+   - Check: Compare many small blocks with rendered output
+10. **mythic_agent/context/compiler.py ContextCompiler.compile** — Use bounded diagnostic collection count for faulty block producers
+   - Payoff: Separate malformed source handling from potentially huge warning lists
+   - Check: Generate repeated malformed blocks in fake source
+
+Coverage note: 10 qualifying public proposals; bounded sample, no code changes or tests executed.
