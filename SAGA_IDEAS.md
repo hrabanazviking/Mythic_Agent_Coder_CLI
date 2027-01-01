@@ -271,3 +271,43 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: bounded pinne
    - Check: Generate repeated malformed blocks in fake source
 
 Coverage note: 10 qualifying public proposals; bounded sample, no code changes or tests executed.
+
+
+## 2027-01-01
+
+Default branch `development` at [`4f00ebf35d4a`](https://github.com/hrabanazviking/Mythic_Agent_Coder_CLI/tree/4f00ebf35d4ac54b7619494e9e342b7e4d5f82a9); public, active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: bounded pinned-source sample and cumulative idea-ledger comparison. No execution.
+
+1. **mythic_agent/ui/markdown.py _render_inline** — Inline placeholder isolation: Use tokenized intermediate representation rather than collision-prone textual placeholders for code spans.
+   - Payoff: Preserves literal unusual input without unwanted replacement.
+   - Check: Synthetic code and literal marker strings..
+2. **mythic_agent/ui/markdown.py _render_inline** — Inline nesting: Define supported nested emphasis behavior and use stack-based rendering for supported combinations.
+   - Payoff: Avoids resetting outer formatting prematurely.
+   - Check: Plain/ANSI golden examples with nested emphasis..
+3. **mythic_agent/ui/markdown.py _render_block_line** — Plain quote indentation: Retain indentation of nested blockquotes in fallback plain output.
+   - Payoff: Preserves structure in monochrome rendering.
+   - Check: Nested quote with leading spaces fixture..
+4. **mythic_agent/ui/markdown.py _render_inline** — Code delimiters: Support matching backtick-run delimiters for spans containing a backtick, with literal fallback for unmatched runs.
+   - Payoff: Improves ordinary technical snippets.
+   - Check: Fixture single and double-backtick span types..
+5. **mythic_agent/ui/markdown.py _render_inline** — Escaped markers: Recognize escaped Markdown formatting punctuation before applying emphasis transforms.
+   - Payoff: Preserves literal wildcard and underscore examples.
+   - Check: Compare escaped and unescaped inputs..
+6. **mythic_agent/context/groups.py group_protocol_messages** — Tool-result type contract: Validate tool-call result identifiers as nonempty strings independently from uniqueness.
+   - Payoff: Improves protocol record diagnostics.
+   - Check: Mock missing, empty, numeric and valid IDs..
+7. **mythic_agent/context/groups.py truncate_groups** — True atomic budget input: Validate budget as an integer excluding booleans at public call boundary.
+   - Payoff: Invalid fractional or flag budgets fail clearly.
+   - Check: Table-test boolean, fraction, zero, positive..
+8. **mythic_agent/context/groups.py MessageGroup.priority** — Named policy priorities: Encode priority ordering as documented named policy tiers with typed validation.
+   - Payoff: Makes new group types easier to review without changing sorting semantics.
+   - Check: Verify synthetic equal/different priorities and invalid values..
+9. **mythic_agent/context/groups.py truncate_groups** — Stable chronology identity: Retain explicit repeated message source IDs in selection receipt without deduplicating legitimate repeated text.
+   - Payoff: Allows caller to reconcile actual displayed turns.
+   - Check: Two identical messages with distinct source IDs..
+10. **mythic_agent/context/groups.py _content_text** — Group materialization guard: Bound diagnostic stringification of malformed structured payload parts and report unsupported types.
+   - Payoff: Reduces surprising cost from arbitrary object conversion.
+   - Check: Mock ordinary dict, unsupported object and text..
+
+Coverage note: 10 qualifying public proposals; bounded sample, no code changes or tests executed.
